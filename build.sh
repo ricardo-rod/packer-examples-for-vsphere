@@ -340,6 +340,20 @@ prompt_user() {
     printf "Enter \033[32mb\033[0m to go back, or \033[31mq\033[0m to quit.\n\n"
 }
 
+array_contains() {
+    local needle=$1
+    shift
+
+    local item
+    for item in "$@"; do
+        if [[ "$item" == "$needle" ]]; then
+            return 0
+        fi
+    done
+
+    return 1
+}
+
 # This function prints a message to the console based on the message type.
 print_message() {
     local type=$1
@@ -411,7 +425,7 @@ print_title() {
 select_os() {
     if [[ -n "$os" ]]; then
         # Check if the OS is supported.
-        if [[ ! " ${os_array[@]} " =~ " $os " ]]; then
+        if ! array_contains "$os" "${os_array[@]}"; then
             printf "\033[0;31m✘ Error:\033[0m Unsupported OS: \033[0;33m$os\033[0m.\n"
             printf "\033[0;34mℹ  Supported OS options are:\033[0m\n"
             for os_item in "${os_array[@]}"; do
@@ -480,7 +494,7 @@ select_distribution() {
 
     if [[ -n "$dist" ]]; then
         # Check if the distribution is supported.
-        if [[ ! " ${dist_array[@]} " =~ " $dist " ]]; then
+        if ! array_contains "$dist" "${dist_array[@]}"; then
             printf "\033[0;31m✘ Error:\033[0m Unsupported distribution: \033[0;33m$dist\033[0m.\n"
             printf "\033[0;34mℹ Supported distributions for \033[0;36m$os\033[0;34m are:\033[0m\n"
             for dist_item in "${dist_array[@]}"; do
@@ -538,7 +552,7 @@ select_version() {
     IFS=$'\n' read -rd '' -a version_array <<<"$(echo "$version_descriptions" | sort -V -r)"
     if [[ -n "$version" ]]; then
         # Check if the version is supported.
-        if [[ ! " ${version_array[@]} " =~ " $version " ]]; then
+        if ! array_contains "$version" "${version_array[@]}"; then
             printf "\033[0;31m✘ Error:\033[0m Unsupported version: \033[0;33m$version\033[0m.\n"
             printf "\033[0;34mℹ Supported versions for \033[0;36m$dist\033[0;34m are:\033[0m\n"
             for version_item in "${version_array[@]}"; do
@@ -594,7 +608,7 @@ select_edition() {
 
     if [[ -n "$edition" ]]; then
         # Check if the edition is supported.
-        if [[ ! " ${edition_array[@]} " =~ " $edition " ]]; then
+        if ! array_contains "$edition" "${edition_array[@]}"; then
             printf "\033[0;31m✘ Error:\033[0m Unsupported edition: \033[0;33m$edition\033[0m.\n"
             printf "\033[0;34mℹ Supported editions for \033[0;36m$dist\033[0;34m version \033[0;36m$version\033[0;34m are:\033[0m\n"
             for edition_item in "${edition_array[@]}"; do

@@ -400,15 +400,15 @@ print_title() {
     line_width=80
     title="${project_name} ${project_version}"
     subtitle="B U I L D"
-    padding_title=$((($line_width - ${#title}) / 2))
-    padding_subtitle=$((($line_width - ${#subtitle}) / 2))
+    padding_title=$(((line_width - ${#title}) / 2))
+    padding_subtitle=$(((line_width - ${#subtitle}) / 2))
 
     # Check if the current directory is a git repository
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         # Get the current branch name
         branch_name=$(git rev-parse --abbrev-ref HEAD)
         title="${title} (Branch: ${branch_name})"
-        padding_title=$((($line_width - ${#title}) / 2))
+        padding_title=$(((line_width - ${#title}) / 2))
 
         # Check if the branch name contains a /
         if [[ "$branch_name" == *"/"* ]]; then
@@ -667,12 +667,11 @@ select_build() {
     fi
 
     if [[ "$dist" == *"Ubuntu"* ]]; then
-        version=$version
         # Check if the suffix "-LTS" is already present before adding it.
         if [[ "$version" != *"-LTS" ]]; then
-            version=$(echo "$version" | sed 's/\./-/g')-LTS
+            version=${version//./-}-LTS
         else
-            version=$(echo "$version" | sed 's/\./-/g')
+            version=${version//./-}
         fi
         INPUT_PATH="$script_path"/builds/$(echo "$os" | tr '[:upper:]' '[:lower:]')/$(echo "$dist_name" | tr '[:upper:]' '[:lower:]')/$(echo "$version" | tr '[:upper:]' '[:lower:]')/
     else

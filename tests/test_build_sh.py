@@ -137,3 +137,34 @@ def test_cli_values_are_not_interpreted_as_printf_formats() -> None:
     assert result.returncode == 1
     assert "Unsupported OS" in result.stdout
     assert "%s%n" in result.stdout
+
+
+def test_title_padding_uses_project_and_branch_lengths() -> None:
+    result = invoke(input_text="q\n")
+    project = json.loads((ROOT / "project.json").read_text())["project"]
+    branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout.strip()
+    title = f"{project['name']} {project['version']} (Branch: {branch})"
+    padding = abs(int((80 - len(title)) / 2))
+
+    assert f"\x1b[34m{' ' * padding}{title}\x1b[0m\n" in result.stdout
+
+
+def test_ubuntu_version_is_transformed_for_the_build_path() -> None:
+    result = invoke(
+        "--os",
+        "Linux",
+        "--dist",
+        "Ubuntu Server",
+        "--version",
+        "24.04",
+        input_text="q\n",
+    )
+
+    assert result.returncode == 0
+    assert "Build a Ubuntu Server 24-04-LTS virtual machine image" in result.stdout

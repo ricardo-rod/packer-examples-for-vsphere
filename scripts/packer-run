@@ -9,10 +9,25 @@ import re
 import secrets
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 STATE = Path(__file__).with_name("packer-state")
 RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+TIMESTAMP_PATTERN = re.compile(r"\d{8}T\d{6}Z")
+
+
+def build_timestamp() -> str:
+    value = os.environ.get("PACKER_BUILD_TIMESTAMP")
+    if value is None:
+        return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if TIMESTAMP_PATTERN.fullmatch(value) is None:
+        raise ValueError
+    try:
+        datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise ValueError from None
+    return value
 
 
 def main() -> int:
@@ -35,6 +50,14 @@ def main() -> int:
     if RUN_ID_PATTERN.fullmatch(run_id) is None:
         print("PACKER_RUN_ID must be a safe 1-64 character identifier", file=sys.stderr)
         return 2
+    try:
+        timestamp = build_timestamp()
+    except ValueError:
+        print(
+            "PACKER_BUILD_TIMESTAMP must be a valid UTC timestamp in YYYYMMDDTHHMMSSZ format",
+            file=sys.stderr,
+        )
+        return 2
 
     readiness = subprocess.run(
         [str(STATE), "evaluate", "--provision", *state_args],
@@ -55,7 +78,12 @@ def main() -> int:
 
     environment = os.environ.copy()
     environment.update(payload["result"]["environment"])
-    environment.update(PACKER_RUN_ID=run_id, PKR_VAR_packer_run_id=run_id)
+    environment.update(
+        PACKER_BUILD_TIMESTAMP=timestamp,
+        PACKER_RUN_ID=run_id,
+        PKR_VAR_packer_build_timestamp=timestamp,
+        PKR_VAR_packer_run_id=run_id,
+    )
     try:
         return subprocess.run(
             ["packer", *packer_args], env=environment, check=False

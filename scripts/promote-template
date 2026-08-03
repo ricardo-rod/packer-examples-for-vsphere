@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+"""Promote an immutable vSphere VM template candidate to its golden name."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from urllib.parse import urlsplit
+
+TIMESTAMP_PATTERN = r"\d{8}T\d{6}Z"
+RUN_ID_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+BASE_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+CANDIDATE_PATTERN = re.compile(
+    rf"(?P<base>{BASE_PATTERN})-candidate-(?P<timestamp>{TIMESTAMP_PATTERN})-"
+    rf"(?P<run_id>{RUN_ID_PATTERN})"
+)
+NAME_PATTERN = re.compile(BASE_PATTERN)
+PREVIOUS_PATTERN = re.compile(
+    rf"(?P<golden>{BASE_PATTERN}-golden)-previous-{TIMESTAMP_PATTERN}"
+)
+REQUIRED_GOVC_ENV = ("GOVC_URL", "GOVC_USERNAME", "GOVC_PASSWORD")
+UNSAFE_GOVC_ENV = ("GOVC_DEBUG", "GOVC_TRACE")
+
+
+class PromotionError(RuntimeError):
+    """An operational error safe to expose in the JSON process contract."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise PromotionError("invalid_cli", "command line is invalid")
+
+
+class Govc:
+    def __init__(self, executable: str):
+        self.executable = executable
+
+    def run(self, *arguments: str, error_code: str) -> str:
+        result = subprocess.run(
+            [self.executable, *arguments],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise PromotionError(error_code, "govc operation failed")
+        return result.stdout
+
+    def find(self, name: str, object_type: str) -> list[str]:
+        output = self.run(
+            "find",
+            "-type",
+            object_type,
+            "-name",
+            name,
+            error_code="inventory_lookup_failed",
+        )
+        paths = []
+        for line in output.splitlines():
+            path = line.strip()
+            if not path:
+                continue
+            validate_inventory_path(path, None if "*" in name else name)
+            paths.append(path)
+        return sorted(set(paths))
+
+    def exact_path(
+        self, name: str, object_type: str, required: bool = True
+    ) -> str | None:
+        paths = self.find(name, object_type)
+        if len(paths) > 1:
+            raise PromotionError(
+                "ambiguous_inventory_name", "inventory name is not unique"
+            )
+        if not paths:
+            if required:
+                raise PromotionError("template_not_found", "template was not found")
+            return None
+        return paths[0]
+
+    def template_info(self, path: str, expected_name: str) -> dict[str, object]:
+        output = self.run(
+            "vm.info", "-json", path, error_code="template_inspection_failed"
+        )
+        try:
+            document = json.loads(output)
+            virtual_machines = document["VirtualMachines"]
+            if len(virtual_machines) != 1:
+                raise ValueError
+            info = virtual_machines[0]
+            name = info["Name"]
+            is_template = info["Config"]["Template"]
+            power_state = info["Runtime"]["PowerState"]
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+            raise PromotionError(
+                "invalid_govc_response", "govc returned an invalid template description"
+            ) from error
+        if name != expected_name:
+            raise PromotionError(
+                "inventory_name_mismatch", "inventory name did not match"
+            )
+        return {"template": is_template is True, "power_state": power_state}
+
+
+def utc_timestamp(value: str | None = None) -> str:
+    timestamp = value or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if re.fullmatch(TIMESTAMP_PATTERN, timestamp) is None:
+        raise PromotionError("invalid_timestamp", "promotion timestamp is invalid")
+    try:
+        datetime.strptime(timestamp, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    except ValueError as error:
+        raise PromotionError(
+            "invalid_timestamp", "promotion timestamp is invalid"
+        ) from error
+    return timestamp
+
+
+def validate_name(value: str, field: str) -> str:
+    if len(value) > 255 or NAME_PATTERN.fullmatch(value) is None:
+        raise PromotionError("invalid_name", f"{field} is invalid")
+    return value
+
+
+def parse_candidate(value: str) -> tuple[str, str, str]:
+    if len(value) > 255:
+        raise PromotionError("invalid_candidate", "candidate name is invalid")
+    match = CANDIDATE_PATTERN.fullmatch(value)
+    if match is None:
+        raise PromotionError("invalid_candidate", "candidate name is invalid")
+    try:
+        utc_timestamp(match.group("timestamp"))
+    except PromotionError as error:
+        raise PromotionError(
+            "invalid_candidate", "candidate name is invalid"
+        ) from error
+    return match.group("base"), match.group("timestamp"), match.group("run_id")
+
+
+def validate_inventory_path(value: str, expected_name: str | None) -> None:
+    if (
+        not value.startswith("/")
+        or "\\" in value
+        or "//" in value
+        or any(ord(character) < 32 for character in value)
+    ):
+        raise PromotionError(
+            "unsafe_inventory_path", "govc returned an unsafe inventory path"
+        )
+    path = PurePosixPath(value)
+    if str(path) != value or any(part in {".", ".."} for part in path.parts):
+        raise PromotionError(
+            "unsafe_inventory_path", "govc returned an unsafe inventory path"
+        )
+    if expected_name is not None and path.name != expected_name:
+        raise PromotionError("inventory_name_mismatch", "inventory name did not match")
+
+
+def validate_environment() -> str:
+    for key in REQUIRED_GOVC_ENV:
+        value = os.environ.get(key)
+        if not value or any(ord(character) < 32 for character in value):
+            raise PromotionError("unsafe_environment", f"{key} is missing or unsafe")
+    if any(
+        os.environ.get(key, "").lower() not in {"", "0", "false"}
+        for key in UNSAFE_GOVC_ENV
+    ):
+        raise PromotionError(
+            "unsafe_environment", "govc debug or trace output must be disabled"
+        )
+    url = urlsplit(os.environ["GOVC_URL"])
+    if (
+        url.scheme != "https"
+        or not url.hostname
+        or url.username is not None
+        or url.password is not None
+        or url.query
+        or url.fragment
+    ):
+        raise PromotionError(
+            "unsafe_environment", "GOVC_URL must be a credential-free HTTPS URL"
+        )
+    executable = shutil.which("govc")
+    if executable is None:
+        raise PromotionError("govc_not_found", "govc executable was not found")
+    return executable
+
+
+def require_eligible_template(govc: Govc, path: str, name: str) -> None:
+    info = govc.template_info(path, name)
+    if not info["template"] or info["power_state"] != "poweredOff":
+        raise PromotionError(
+            "ineligible_template", "template is not eligible for promotion"
+        )
+
+
+def previous_templates(govc: Govc, golden: str) -> list[str]:
+    paths = govc.find(f"{golden}-previous-*", "m")
+    for path in paths:
+        name = PurePosixPath(path).name
+        match = PREVIOUS_PATTERN.fullmatch(name)
+        if match is None or match.group("golden") != golden:
+            raise PromotionError(
+                "unsafe_previous_template", "previous template name is unsafe"
+            )
+        require_eligible_template(govc, path, name)
+    return paths
+
+
+def atomic_write(path: Path, payload: dict[str, object]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{path.name}.", dir=path.parent
+        )
+        temporary = Path(temporary_name)
+        try:
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, separators=(",", ":"), sort_keys=True)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    except OSError as error:
+        raise PromotionError(
+            "record_write_failed", "provenance record could not be published"
+        ) from error
+
+
+def output(payload: dict[str, object]) -> None:
+    print(json.dumps(payload, separators=(",", ":"), sort_keys=True))
+
+
+def parser() -> argparse.ArgumentParser:
+    argument_parser = JsonArgumentParser(add_help=True)
+    argument_parser.add_argument("candidate")
+    argument_parser.add_argument("--golden")
+    argument_parser.add_argument("--dry-run", action="store_true")
+    argument_parser.add_argument("--promotion-time")
+    argument_parser.add_argument("--record-path", type=Path)
+    return argument_parser
+
+
+def validate_record_path(path: Path) -> Path:
+    if not path.is_absolute() or path != Path(os.path.normpath(path)):
+        raise PromotionError(
+            "invalid_record_path", "record path must be absolute and normalized"
+        )
+    if any(ord(character) < 32 for character in str(path)):
+        raise PromotionError(
+            "invalid_record_path", "record path must be absolute and normalized"
+        )
+    return path
+
+
+def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    base, _candidate_timestamp, run_id = parse_candidate(arguments.candidate)
+    golden = validate_name(f"{base}-golden", "golden name")
+    if arguments.golden is not None and arguments.golden != golden:
+        raise PromotionError(
+            "golden_mismatch", "golden name does not match candidate base"
+        )
+    promotion_time = utc_timestamp(arguments.promotion_time)
+    previous_name = validate_name(
+        f"{golden}-previous-{promotion_time}", "previous name"
+    )
+    temporary_name = validate_name(
+        f"{golden}-promoting-{_candidate_timestamp}-{run_id}", "temporary name"
+    )
+    govc = Govc(validate_environment())
+    candidate_path = govc.exact_path(arguments.candidate, "m")
+    assert candidate_path is not None
+    require_eligible_template(govc, candidate_path, arguments.candidate)
+    golden_path = govc.exact_path(golden, "m", required=False)
+    if golden_path is not None:
+        require_eligible_template(govc, golden_path, golden)
+    if govc.exact_path(temporary_name, "m", required=False):
+        raise PromotionError(
+            "temporary_target_exists", "temporary promotion target already exists"
+        )
+    old_previous_paths = previous_templates(govc, golden)
+    parent = str(PurePosixPath(golden_path or candidate_path).parent)
+    record_path = validate_record_path(
+        arguments.record_path
+        or Path(
+            os.environ.get("PACKER_MANIFESTS_DIR", "/srv/iac/packer/data/manifests")
+        )
+        / "promotions"
+        / f"{arguments.candidate}.json"
+    )
+    actions = ["clone_candidate", "verify_clone", "mark_as_template", "verify_template"]
+    if golden_path is not None:
+        actions.append("rotate_golden")
+    actions.extend(["promote_clone", "verify_golden"])
+    if old_previous_paths:
+        actions.append("remove_stale_previous")
+    result: dict[str, object] = {
+        "actions": actions,
+        "base": base,
+        "candidate": arguments.candidate,
+        "cleanup": "not_needed",
+        "dry_run": arguments.dry_run,
+        "golden": golden,
+        "ok": True,
+        "previous_golden": previous_name if golden_path is not None else None,
+        "promotion_time": promotion_time,
+        "record_path": None if arguments.dry_run else str(record_path),
+        "rollback_error": None,
+        "rollback_status": "not_needed",
+        "run_id": run_id,
+        "status": "planned" if arguments.dry_run else "promoting",
+    }
+    if arguments.dry_run:
+        return 0, result
+
+    previous_path = str(PurePosixPath(parent) / previous_name)
+    rotated = False
+    promoted = False
+    try:
+        govc.run(
+            "vm.clone",
+            "-vm",
+            candidate_path,
+            "-folder",
+            parent,
+            temporary_name,
+            error_code="clone_failed",
+        )
+        clone_path = govc.exact_path(temporary_name, "m")
+        assert clone_path is not None
+        clone_info = govc.template_info(clone_path, temporary_name)
+        if clone_info["template"] or clone_info["power_state"] != "poweredOff":
+            raise PromotionError("invalid_clone", "temporary clone is not eligible")
+        govc.run("vm.markastemplate", clone_path, error_code="mark_template_failed")
+        template_path = govc.exact_path(temporary_name, "m")
+        assert template_path is not None
+        require_eligible_template(govc, template_path, temporary_name)
+        if golden_path is not None:
+            if govc.exact_path(previous_name, "m", required=False) is not None:
+                raise PromotionError(
+                    "previous_target_exists", "previous golden target exists"
+                )
+            govc.run(
+                "object.rename",
+                golden_path,
+                previous_name,
+                error_code="rotation_failed",
+            )
+            rotated = True
+            rotated_path = govc.exact_path(previous_name, "m")
+            assert rotated_path == previous_path
+            require_eligible_template(govc, rotated_path, previous_name)
+        govc.run(
+            "object.rename", template_path, golden, error_code="promotion_rename_failed"
+        )
+        promoted = True
+        new_golden_path = govc.exact_path(golden, "m")
+        assert new_golden_path is not None
+        require_eligible_template(govc, new_golden_path, golden)
+    except (PromotionError, AssertionError) as error:
+        failure = (
+            error
+            if isinstance(error, PromotionError)
+            else PromotionError(
+                "inventory_path_changed", "inventory object moved unexpectedly"
+            )
+        )
+        rollback_status = "not_needed"
+        if rotated or promoted:
+            rollback_status = "attempted"
+            try:
+                if promoted:
+                    govc.run(
+                        "object.rename",
+                        str(PurePosixPath(parent) / golden),
+                        temporary_name,
+                        error_code="rollback_new_golden_failed",
+                    )
+                if rotated:
+                    govc.run(
+                        "object.rename",
+                        previous_path,
+                        golden,
+                        error_code="rollback_previous_golden_failed",
+                    )
+                rollback_status = "succeeded"
+            except PromotionError as rollback_error:
+                rollback_status = "failed"
+                result["rollback_error"] = {
+                    "code": rollback_error.code,
+                    "message": rollback_error.message,
+                }
+        elif not promoted:
+            try:
+                existing = govc.exact_path(temporary_name, "m", required=False)
+                if existing is not None:
+                    govc.run(
+                        "vm.destroy", existing, error_code="temporary_cleanup_failed"
+                    )
+            except PromotionError:
+                result["cleanup"] = "failed"
+        result.update(
+            ok=False,
+            rollback_status=rollback_status,
+            status="failed",
+            error={"code": failure.code, "message": failure.message},
+        )
+        if rotated:
+            try:
+                atomic_write(record_path, result)
+            except PromotionError:
+                result["record_path"] = None
+        return 1, result
+
+    cleanup = "not_needed"
+    for stale_path in old_previous_paths:
+        try:
+            govc.run("vm.destroy", stale_path, error_code="retention_cleanup_failed")
+        except PromotionError:
+            cleanup = "follow_up_required"
+            break
+    result.update(
+        cleanup=cleanup,
+        status=(
+            "promoted_cleanup_pending"
+            if cleanup == "follow_up_required"
+            else "promoted"
+        ),
+    )
+    try:
+        atomic_write(record_path, result)
+    except PromotionError as error:
+        result.update(
+            ok=False,
+            record_path=None,
+            status="promoted_record_failed",
+            error={"code": error.code, "message": error.message},
+        )
+        return 1, result
+    return (1 if cleanup == "follow_up_required" else 0), result
+
+
+def main() -> int:
+    try:
+        arguments = parser().parse_args()
+        status, payload = promote(arguments)
+    except PromotionError as error:
+        status = 2
+        payload = {
+            "error": {"code": error.code, "message": error.message},
+            "ok": False,
+            "status": "rejected",
+        }
+    output(payload)
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

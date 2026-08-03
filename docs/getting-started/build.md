@@ -144,6 +144,72 @@ Use `scripts/packer-state resolve` to inspect effective paths. Use
 `scripts/packer-state evaluate --provision` to create and write-probe the effective tree. These
 commands always return a JSON success or error envelope.
 
+## Candidate and Golden Lifecycle
+
+Every supported build creates an immutable inventory candidate. The wrapper generates one UTC
+timestamp and one collision-resistant run ID for the complete Packer process:
+
+```text
+<existing-base-name>-candidate-<YYYYMMDDTHHMMSSZ>-<run-id>
+```
+
+The stable consumer name is `<existing-base-name>-golden`. Packer `-force` may be used while building
+the uniquely named candidate, so a deliberate retry can replace only that exact timestamp and run-ID
+identity. Golden is cloned from the exact candidate that passed validation; promotion never rebuilds
+or replaces golden with Packer, and `scripts/promote-template` never invokes Packer `-force`. Do not
+set `packer_build_timestamp` or `packer_run_id` in a `.pkrvars.hcl` file because `-var-file` values
+would override the wrapper-generated `PKR_VAR_*` values.
+
+For deterministic offline testing, set `PACKER_BUILD_TIMESTAMP` and `PACKER_RUN_ID` before invoking
+`scripts/packer-run`. Production runs should normally let the wrapper generate both values.
+
+### Validate a candidate
+
+1. Complete the Packer build and record its exact candidate name.
+2. Run image validation against that candidate without renaming or rebuilding it.
+3. Confirm it is a powered-off vSphere VM Template in inventory.
+4. Preserve the validation evidence together with the Packer manifest.
+
+### Promote a validated candidate
+
+Promotion currently supports vSphere VM Templates in inventory, not Content Library items. Export
+the standard credential-free `GOVC_URL` plus `GOVC_USERNAME` and `GOVC_PASSWORD` environment
+variables. Credentials remain in the environment and must not be placed in arguments or logs.
+
+Always prove the exact plan first:
+
+```shell
+scripts/promote-template \
+    linux-ubuntu-24.04-candidate-20260803T120000Z-run-alpha-01 \
+    --dry-run
+```
+
+After the dry-run JSON names the expected candidate, golden, and previous golden, run the same
+command without `--dry-run`. The command clones the candidate to a unique temporary target, verifies
+the clone, marks it as a template, rotates an existing golden, and then renames the clone to golden.
+It never deletes the candidate. Promotion provenance is atomically published when practical under
+`$PACKER_MANIFESTS_DIR/promotions/`; use `--record-path` only with an absolute normalized path.
+
+!!! warning
+
+    vSphere clone and rename operations are separate API calls. Promotion is NOT atomic. Consumers
+    can briefly observe no golden name between rotation and the final rename. Do not run concurrent
+    promotions for the same base name.
+
+### Roll back and retain history
+
+The promotion command keeps the newly validated candidate and one
+`<base>-golden-previous-<YYYYMMDDTHHMMSSZ>` template. Older previous templates are removed only after
+the new golden has been verified. A cleanup failure is reported as `follow_up_required`; inspect the
+exact inventory paths before deleting anything manually.
+
+If promotion fails after rotating golden, the command makes one bounded attempt to restore the prior
+golden and reports `rollback_status` as `succeeded` or `failed`. When rollback fails, STOP: do not
+rerun promotion and do not delete the candidate, temporary target, or previous golden. Inspect exact
+paths with `govc find` and `govc vm.info -json`, then restore the prior golden under a controlled
+change. The provenance JSON records the candidate, run ID, promotion time, resulting golden,
+previous golden, cleanup state, and rollback outcome without credentials.
+
 ## Build Directly with Packer
 
 You can also start a build based on a specific source for some of the virtual machine images.
@@ -191,8 +257,10 @@ You can add the environmental variables using the `set-envvars.sh` script.
 
 ???+ note "Content Library"
 
-    By default, the machine image artifacts are transferred to a [vSphere Content Library][vsphere-content-library]
-    as an OVF template and the temporary machine image is destroyed. [^1]
+    Some existing configurations transfer machine image artifacts to a [vSphere Content Library][vsphere-content-library]
+    as an OVF template and destroy the temporary machine image. [^1] The candidate-to-golden
+    promotion workflow does not support those items. Configure inventory VM Template output when
+    using lifecycle promotion.
 
     If an item of the same name exists in the target content library, Packer will update the
     existing item with the new version of OVF template.

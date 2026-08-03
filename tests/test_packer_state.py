@@ -16,10 +16,12 @@ STATE_ENV = {
     "PACKER_LOG",
     "PACKER_LOG_PATH",
     "PACKER_CACHE_DIR",
+    "PACKER_BUILD_TIMESTAMP",
     "PACKER_CONFIG_DIR",
     "PACKER_RUN_ID",
     "PACKER_STATE_PROJECT_CONFIG",
     "PKR_VAR_packer_run_id",
+    "PKR_VAR_packer_build_timestamp",
     "PKR_VAR_packer_artifacts_dir",
     "PKR_VAR_packer_manifests_dir",
     "TMPDIR",
@@ -201,12 +203,14 @@ def test_wrapper_fails_before_packer_and_exports_effective_paths(tmp_path: Path)
         "pathlib.Path(os.environ['PACKER_TEST_MARKER']).write_text(json.dumps({"
         "'args': __import__('sys').argv[1:], 'artifacts': os.environ['PACKER_ARTIFACTS_DIR'], "
         "'manifests': os.environ['PACKER_MANIFESTS_DIR'], "
-        "'run_id': os.environ['PKR_VAR_packer_run_id']}))\n"
+        "'run_id': os.environ['PKR_VAR_packer_run_id'], "
+        "'timestamp': os.environ['PKR_VAR_packer_build_timestamp']}))\n"
     )
     fake_packer.chmod(0o755)
     environment = isolated_env(
         PATH=f"{bin_dir}:{os.environ['PATH']}",
         PACKER_TEST_MARKER=str(marker),
+        PACKER_BUILD_TIMESTAMP="20260803T120000Z",
         PACKER_RUN_ID="operator-run-01",
     )
     blocked = tmp_path / "blocked"
@@ -242,6 +246,7 @@ def test_wrapper_fails_before_packer_and_exports_effective_paths(tmp_path: Path)
         "artifacts": str(state_root / "data/artifacts"),
         "manifests": str(state_root / "data/manifests"),
         "run_id": "operator-run-01",
+        "timestamp": "20260803T120000Z",
     }
 
 
@@ -260,6 +265,7 @@ def test_same_second_concurrent_runs_resolve_distinct_manifest_names(tmp_path: P
     fake_packer.chmod(0o755)
     environment = isolated_env(
         PATH=f"{bin_dir}:{os.environ['PATH']}",
+        PACKER_BUILD_TIMESTAMP="20260803T120000Z",
         PACKER_TEST_MANIFESTS=str(manifests),
     )
     command = [str(RUN), *state_arguments(tmp_path / "state"), "--", "build"]
@@ -295,6 +301,30 @@ def test_unsafe_run_id_fails_before_spawn(run_id: str, tmp_path: Path):
     )
     assert result.returncode == 2
     assert result.stderr == "PACKER_RUN_ID must be a safe 1-64 character identifier\n"
+    assert not state_root.exists()
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    ["", "2026-08-03T12:00:00Z", "20260803T120000", "20261303T120000Z", "../escape"],
+)
+def test_unsafe_build_timestamp_fails_before_spawn(timestamp: str, tmp_path: Path):
+    state_root = tmp_path / "state"
+    result = subprocess.run(
+        [str(RUN), *state_arguments(state_root), "--", "build"],
+        env=isolated_env(
+            PACKER_BUILD_TIMESTAMP=timestamp,
+            PACKER_RUN_ID="operator-run-01",
+        ),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert result.stderr == (
+        "PACKER_BUILD_TIMESTAMP must be a valid UTC timestamp in "
+        "YYYYMMDDTHHMMSSZ format\n"
+    )
     assert not state_root.exists()
 
 

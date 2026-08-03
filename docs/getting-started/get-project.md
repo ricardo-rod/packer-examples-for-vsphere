@@ -48,8 +48,10 @@ You can choose between two options to get the source code:
       :octicons-bug-16: &nbsp; There could be bugs or breaking changes in flight.
 
 ???+ note "Branches"
-      :octicons-git-branch-16: &nbsp; A branch is mandatory since it is used for the build version and in
-      the virtual machine name. It can be based on the `HEAD` or a release tag.
+      :octicons-git-branch-16: &nbsp; Git refs are recorded as build provenance metadata, but they are not
+      part of the virtual machine or template name. Builds use the lifecycle identity
+      `<base>-candidate-<UTC timestamp>-<run-id>`, and validated candidates are promoted to the stable
+      `<base>-golden` consumer name.
 
 ## Project Structure
 

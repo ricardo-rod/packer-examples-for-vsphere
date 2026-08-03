@@ -39,6 +39,7 @@ variable "packer_manifests_dir" {
 }
 
 variable "packer_run_id" { type = string }
+variable "packer_build_timestamp" { type = string }
 
 //  BLOCK: data
 //  Defines the data sources.
@@ -87,7 +88,7 @@ locals {
     })
   }
   data_source_command = var.common_data_source == "http" ? "inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ks.cfg" : "inst.ks=cdrom:/ks.cfg"
-  vm_name             = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-${local.build_version}"
+  vm_name             = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-candidate-${var.packer_build_timestamp}-${var.packer_run_id}"
   bucket_name         = replace("${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}", ".", "")
   bucket_description  = "${var.vm_guest_os_family} ${var.vm_guest_os_name} ${var.vm_guest_os_version}"
 }

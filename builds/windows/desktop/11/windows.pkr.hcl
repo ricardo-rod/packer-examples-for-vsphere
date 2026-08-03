@@ -40,6 +40,7 @@ variable "packer_manifests_dir" {
 }
 
 variable "packer_run_id" { type = string }
+variable "packer_build_timestamp" { type = string }
 
 //  BLOCK: data
 //  Defines the data sources.
@@ -63,8 +64,8 @@ locals {
   manifest_path      = "${var.packer_manifests_dir}/"
   manifest_output    = "${local.manifest_path}${local.manifest_date}-${var.packer_run_id}.json"
   ovf_export_path    = "${var.packer_artifacts_dir}/"
-  vm_name_pro        = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-${var.vm_guest_os_edition_pro}-${local.build_version}"
-  vm_name_ent        = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-${var.vm_guest_os_edition_ent}-${local.build_version}"
+  vm_name_pro        = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-${var.vm_guest_os_edition_pro}-candidate-${var.packer_build_timestamp}-${var.packer_run_id}"
+  vm_name_ent        = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-${var.vm_guest_os_edition_ent}-candidate-${var.packer_build_timestamp}-${var.packer_run_id}"
   bucket_name        = replace("${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}", ".", "")
   bucket_description = "${var.vm_guest_os_family} ${var.vm_guest_os_name} ${var.vm_guest_os_version}"
 }

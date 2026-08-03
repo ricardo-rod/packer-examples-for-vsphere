@@ -729,7 +729,7 @@ select_build() {
     done
 
     printf "\nInitializing HashiCorp Packer and the required plugins...\n"
-    packer init "$INPUT_PATH"
+    "$script_path/scripts/packer-run" -- init "$INPUT_PATH"
 
     # Check if the selected guest operating system is Linux or Windows.
     if [[ "$os" == *"Linux"* ]]; then
@@ -784,7 +784,7 @@ select_build() {
         var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "network_vars" "storage_vars" "BUILD_VARS")
         validate_linux_username "$config_path/build.pkrvars.hcl"
         printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-        command="packer build -force -on-error=ask $debug_option"
+        command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
 
         for var_file in "${var_files[@]}"; do
             command+=" -var-file=\"$config_path/${!var_file}\""
@@ -804,7 +804,7 @@ select_build() {
         var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "network_vars" "storage_vars" "rshm_vars" "BUILD_VARS")
         validate_linux_username "$config_path/build.pkrvars.hcl"
         printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-        command="packer build -force -on-error=ask $debug_option"
+        command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
 
         for var_file in "${var_files[@]}"; do
             command+=" -var-file=\"$config_path/${!var_file}\""
@@ -824,7 +824,7 @@ select_build() {
         var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "network_vars" "BUILD_VARS")
         validate_linux_username "$config_path/build.pkrvars.hcl"
         printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-        command="packer build -force -on-error=ask $debug_option"
+        command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
 
         for var_file in "${var_files[@]}"; do
             command+=" -var-file=\"$config_path/${!var_file}\""
@@ -844,7 +844,7 @@ select_build() {
         var_files=("vsphere_vars" "build_vars" "ansible_vars" "network_vars" "proxy_vars" "common_vars" "scc_vars" "BUILD_VARS")
         validate_linux_username "$config_path/build.pkrvars.hcl"
         printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-        command="packer build -force -on-error=ask $debug_option"
+        command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
 
         for var_file in "${var_files[@]}"; do
             command+=" -var-file=\"$config_path/${!var_file}\""
@@ -867,7 +867,7 @@ select_build() {
             build_username=$(grep 'build_username' "$config_path/build.pkrvars.hcl" | awk -F '"' '{print $2}')
             validate_windows_username "$config_path/build.pkrvars.hcl"
             printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-            command="packer build -force -on-error=ask $debug_option"
+            command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
             command+=" --only=vsphere-iso.windows-server-standard-dexp,vsphere-iso.windows-server-standard-core"
 
             for var_file in "${var_files[@]}"; do
@@ -888,7 +888,7 @@ select_build() {
             var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "BUILD_VARS")
             validate_windows_username "$config_path/build.pkrvars.hcl"
             printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-            command="packer build -force -on-error=ask $debug_option"
+            command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
             command+=" --only vsphere-iso.windows-server-datacenter-dexp,vsphere-iso.windows-server-datacenter-core"
 
             for var_file in "${var_files[@]}"; do
@@ -916,7 +916,7 @@ select_build() {
             var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "BUILD_VARS")
             validate_windows_username "$config_path/build.pkrvars.hcl"
             printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-            command="packer build -force -on-error=ask $debug_option"
+            command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
             command+=" --only vsphere-iso.windows-desktop-ent"
 
             for var_file in "${var_files[@]}"; do
@@ -937,7 +937,7 @@ select_build() {
             var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "BUILD_VARS")
             validate_windows_username "$config_path/build.pkrvars.hcl"
             printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-            command="packer build -force -on-error=ask $debug_option"
+            command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
             command+=" --only vsphere-iso.windows-desktop-pro"
 
             for var_file in "${var_files[@]}"; do

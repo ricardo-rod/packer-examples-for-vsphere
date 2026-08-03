@@ -114,6 +114,36 @@ You can use the following options with the script.
 | `--edition`       |                | Specify the edition if applicable (e.g., `Standard`).           |
 | `--auto-continue` |                | Automatically continue without user prompts.                    |
 
+## Centralized Packer State
+
+Operational state is stored under `/srv/iac/packer` by default:
+
+| State | Environment variable | Default |
+| ----- | -------------------- | ------- |
+| Artifacts | `PACKER_ARTIFACTS_DIR` | `/srv/iac/packer/data/artifacts` |
+| Manifests | `PACKER_MANIFESTS_DIR` | `/srv/iac/packer/data/manifests` |
+| Logs | `PACKER_LOG_PATH` | `/srv/iac/packer/data/logs/packer.log` |
+| Cache | `PACKER_CACHE_DIR` | `/srv/iac/packer/data/cache` |
+| Runtime | `TMPDIR` | `/srv/iac/packer/runtime` |
+| Configuration | `PACKER_CONFIG_DIR` | `/srv/iac/packer/config` |
+
+For each path, precedence is command-line option, environment variable, project configuration,
+then the default. Project configuration is a JSON file selected with `--project-config` or
+`PACKER_STATE_PROJECT_CONFIG` and has this shape:
+
+```json
+{
+  "paths": {
+    "artifacts": "/var/lib/packer/artifacts",
+    "manifests": "/var/lib/packer/manifests"
+  }
+}
+```
+
+Use `scripts/packer-state resolve` to inspect effective paths. Use
+`scripts/packer-state evaluate --provision` to create and write-probe the effective tree. These
+commands always return a JSON success or error envelope.
+
 ## Build Directly with Packer
 
 You can also start a build based on a specific source for some of the virtual machine images.
@@ -124,19 +154,23 @@ following:
 Initialize the plugins:
 
 ```shell
-packer init builds/windows/server/2022/.
+scripts/packer-run -- init builds/windows/server/2022/.
 ```
 
 Build the specific machine image:
 
 ```shell
-packer build -force on-error=ask \
+scripts/packer-run -- build -force -on-error=ask \
     --only vsphere-iso.windows-server-standard-core \
     -var-file="config/build.pkrvars.hcl" \
     -var-file="config/common.pkrvars.hcl" \
     -var-file="config/vsphere.pkrvars.hcl" \
     builds/windows/server/2022
 ```
+
+`scripts/packer-run` is the supported direct entry point. It provisions and verifies state before
+Packer starts. Raw Packer commands are unsupported unless the same effective tree has already passed
+`scripts/packer-state evaluate --provision` and the corresponding environment variables are set.
 
 ## Build with Environmental Variables
 

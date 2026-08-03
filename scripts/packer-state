@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Resolve and prepare centralized Packer operational state."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import tempfile
+from pathlib import Path, PurePosixPath
+
+ROOT = "/srv/iac/packer"
+DEFAULTS = {
+    "artifacts": f"{ROOT}/data/artifacts",
+    "manifests": f"{ROOT}/data/manifests",
+    "logs": f"{ROOT}/data/logs/packer.log",
+    "cache": f"{ROOT}/data/cache",
+    "runtime": f"{ROOT}/runtime",
+    "configuration": f"{ROOT}/config",
+}
+ENVIRONMENT = {
+    "artifacts": "PACKER_ARTIFACTS_DIR",
+    "manifests": "PACKER_MANIFESTS_DIR",
+    "logs": "PACKER_LOG_PATH",
+    "cache": "PACKER_CACHE_DIR",
+    "runtime": "TMPDIR",
+    "configuration": "PACKER_CONFIG_DIR",
+}
+PROJECT_CONFIG_ENV = "PACKER_STATE_PROJECT_CONFIG"
+DEFAULT_PROJECT_CONFIG = f"{ROOT}/config/packer-state.json"
+
+
+class CliError(ValueError):
+    """An error safe to expose in the JSON process contract."""
+
+    def __init__(self, code: str, category: str, message: str, details=None):
+        super().__init__(message)
+        self.code = code
+        self.category = category
+        self.message = message
+        self.details = details or {}
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise CliError("invalid_cli", "parse", "invalid command line")
+
+
+def error_payload(error: CliError) -> dict[str, object]:
+    return {
+        "ok": False,
+        "error": {
+            "code": error.code,
+            "category": error.category,
+            "message": error.message,
+            "details": error.details,
+        },
+    }
+
+
+def parser() -> JsonArgumentParser:
+    root = JsonArgumentParser(add_help=False)
+    commands = root.add_subparsers(
+        dest="command", required=True, parser_class=JsonArgumentParser
+    )
+    for name in ("resolve", "evaluate"):
+        command = commands.add_parser(name, add_help=False)
+        for field in DEFAULTS:
+            command.add_argument(f"--{field}")
+        command.add_argument("--project-config")
+        if name == "evaluate":
+            command.add_argument("--provision", action="store_true")
+    return root
+
+
+def validate_path(value: object, field: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or "\\" in value
+        or any(ord(c) < 32 for c in value)
+    ):
+        raise CliError(
+            "invalid_path", "validation", "path is invalid", {"field": field}
+        )
+    path = PurePosixPath(value)
+    if (
+        not value.startswith("/")
+        or "//" in value
+        or any(part in {".", ".."} for part in value.split("/"))
+    ):
+        raise CliError(
+            "invalid_path", "validation", "path is invalid", {"field": field}
+        )
+    if str(path) != value:
+        raise CliError(
+            "invalid_path", "validation", "path is not normalized", {"field": field}
+        )
+    return value
+
+
+def load_project_config(path: str, required: bool) -> dict[str, str]:
+    config = Path(validate_path(path, "project_config"))
+    if not config.exists() and not required:
+        return {}
+    try:
+        document = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise CliError(
+            "invalid_project_config",
+            "configuration",
+            "project configuration could not be loaded",
+            {"path": path, "reason": error.__class__.__name__},
+        ) from error
+    paths = document.get("paths") if isinstance(document, dict) else None
+    if not isinstance(paths, dict) or set(paths) - set(DEFAULTS):
+        raise CliError(
+            "invalid_project_config",
+            "configuration",
+            "project configuration must contain only known paths",
+            {"path": path},
+        )
+    return {field: validate_path(value, field) for field, value in paths.items()}
+
+
+def resolve(args: argparse.Namespace) -> dict[str, object]:
+    supplied_config = args.project_config or os.environ.get(PROJECT_CONFIG_ENV)
+    config_path = supplied_config or DEFAULT_PROJECT_CONFIG
+    project = load_project_config(config_path, required=supplied_config is not None)
+    paths = {}
+    for field, default in DEFAULTS.items():
+        candidates = (
+            (getattr(args, field), "explicit"),
+            (os.environ.get(ENVIRONMENT[field]), "environment"),
+            (project.get(field), "project"),
+            (default, "default"),
+        )
+        value, source = next(
+            (value, source) for value, source in candidates if value is not None
+        )
+        paths[field] = {"value": validate_path(value, field), "source": source}
+    values = {field: item["value"] for field, item in paths.items()}
+    environment = {ENVIRONMENT[field]: value for field, value in values.items()}
+    environment["PACKER_LOG"] = "1"
+    environment["PKR_VAR_packer_artifacts_dir"] = values["artifacts"]
+    environment["PKR_VAR_packer_manifests_dir"] = values["manifests"]
+    return {"paths": paths, "environment": environment, "project_config": config_path}
+
+
+def state_directories(values: dict[str, str]) -> dict[str, Path]:
+    return {
+        "artifacts": Path(values["artifacts"]),
+        "manifests": Path(values["manifests"]),
+        "logs": Path(values["logs"]).parent,
+        "cache": Path(values["cache"]),
+        "runtime": Path(values["runtime"]),
+        "configuration": Path(values["configuration"]),
+    }
+
+
+def provision(directories: dict[str, Path]) -> None:
+    for role, directory in directories.items():
+        try:
+            directory.mkdir(
+                parents=True,
+                exist_ok=True,
+                mode=0o700 if role in {"runtime", "configuration"} else 0o750,
+            )
+        except OSError as error:
+            raise CliError(
+                "provision_failed",
+                "filesystem",
+                "state directory could not be provisioned",
+                {"role": role, "reason": error.__class__.__name__},
+            ) from error
+
+
+def check_ready(directories: dict[str, Path], log_path: Path) -> dict[str, object]:
+    checks = {}
+    failures = []
+    for role, directory in directories.items():
+        try:
+            if not directory.is_dir():
+                raise NotADirectoryError
+            with tempfile.NamedTemporaryFile(prefix=".packer-state-", dir=directory):
+                pass
+        except OSError as error:
+            failures.append(role)
+            checks[role] = {"ready": False, "reason": error.__class__.__name__}
+        else:
+            checks[role] = {"ready": True}
+    if log_path.exists():
+        try:
+            if not log_path.is_file():
+                raise OSError
+            with log_path.open("a", encoding="utf-8"):
+                pass
+        except OSError as error:
+            failures.append("logs")
+            checks["logs"] = {"ready": False, "reason": error.__class__.__name__}
+    if failures:
+        raise CliError(
+            "state_not_ready",
+            "filesystem",
+            "required state paths are not ready",
+            {"roles": sorted(set(failures)), "checks": checks},
+        )
+    return {"ready": True, "checks": checks}
+
+
+def execute(argv: list[str]) -> tuple[int, dict[str, object]]:
+    try:
+        args = parser().parse_args(argv)
+        result = resolve(args)
+        if args.command == "evaluate":
+            values = {field: item["value"] for field, item in result["paths"].items()}
+            directories = state_directories(values)
+            if args.provision:
+                provision(directories)
+            result["readiness"] = check_ready(directories, Path(values["logs"]))
+        return 0, {"ok": True, "command": args.command, "result": result}
+    except CliError as error:
+        return 2, error_payload(error)
+    except Exception:
+        error = CliError("internal_error", "runtime", "unexpected runtime error")
+        return 1, error_payload(error)
+
+
+def main() -> int:
+    status, payload = execute(os.sys.argv[1:])
+    print(json.dumps(payload, separators=(",", ":"), sort_keys=True))
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

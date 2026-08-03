@@ -29,6 +29,18 @@ packer {
   }
 }
 
+variable "packer_artifacts_dir" {
+  type    = string
+  default = "/srv/iac/packer/data/artifacts"
+}
+
+variable "packer_manifests_dir" {
+  type    = string
+  default = "/srv/iac/packer/data/manifests"
+}
+
+variable "packer_run_id" { type = string }
+
 //  BLOCK: data
 //  Defines the data sources.
 
@@ -48,9 +60,9 @@ locals {
     tools           = "[] /vmimages/tools-isoimages/${var.vm_guest_os_family}.iso"
   }
   manifest_date              = formatdate("YYYY-MM-DD hh:mm:ss", timestamp())
-  manifest_path              = "${path.cwd}/manifests/"
-  manifest_output            = "${local.manifest_path}${local.manifest_date}.json"
-  ovf_export_path            = "${path.cwd}/artifacts/"
+  manifest_path              = "${var.packer_manifests_dir}/"
+  manifest_output            = "${local.manifest_path}${local.manifest_date}-${var.packer_run_id}.json"
+  ovf_export_path            = "${var.packer_artifacts_dir}/"
   vm_name_datacenter_core    = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-${var.vm_guest_os_edition_datacenter}-${var.vm_guest_os_experience_core}-${local.build_version}"
   vm_name_datacenter_desktop = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-${var.vm_guest_os_edition_datacenter}-${var.vm_guest_os_experience_desktop}-${local.build_version}"
   vm_name_standard_core      = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-${var.vm_guest_os_edition_standard}-${var.vm_guest_os_experience_core}-${local.build_version}"

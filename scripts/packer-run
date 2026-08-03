@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Run Packer only after centralized state is provisioned and ready."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+STATE = Path(__file__).with_name("packer-state")
+RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def main() -> int:
+    try:
+        separator = sys.argv.index("--", 1)
+    except ValueError:
+        print(
+            "usage: scripts/packer-run [state options] -- <packer arguments>",
+            file=sys.stderr,
+        )
+        return 2
+    state_args = sys.argv[1:separator]
+    packer_args = sys.argv[separator + 1 :]
+    if not packer_args:
+        print("packer arguments are required", file=sys.stderr)
+        return 2
+    run_id = os.environ.get("PACKER_RUN_ID")
+    if run_id is None:
+        run_id = secrets.token_hex(16)
+    if RUN_ID_PATTERN.fullmatch(run_id) is None:
+        print("PACKER_RUN_ID must be a safe 1-64 character identifier", file=sys.stderr)
+        return 2
+
+    readiness = subprocess.run(
+        [str(STATE), "evaluate", "--provision", *state_args],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    try:
+        payload = json.loads(readiness.stdout)
+    except json.JSONDecodeError:
+        print("packer-state returned an invalid response", file=sys.stderr)
+        return 1
+    if readiness.returncode != 0 or payload.get("ok") is not True:
+        print(
+            json.dumps(payload, separators=(",", ":"), sort_keys=True), file=sys.stderr
+        )
+        return readiness.returncode or 1
+
+    environment = os.environ.copy()
+    environment.update(payload["result"]["environment"])
+    environment.update(PACKER_RUN_ID=run_id, PKR_VAR_packer_run_id=run_id)
+    try:
+        return subprocess.run(
+            ["packer", *packer_args], env=environment, check=False
+        ).returncode
+    except FileNotFoundError:
+        print("packer executable was not found", file=sys.stderr)
+        return 127
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

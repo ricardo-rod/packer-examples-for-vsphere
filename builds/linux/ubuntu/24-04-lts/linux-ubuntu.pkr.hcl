@@ -29,6 +29,18 @@ packer {
   }
 }
 
+variable "packer_artifacts_dir" {
+  type    = string
+  default = "/srv/iac/packer/data/artifacts"
+}
+
+variable "packer_manifests_dir" {
+  type    = string
+  default = "/srv/iac/packer/data/manifests"
+}
+
+variable "packer_run_id" { type = string }
+
 //  BLOCK: data
 //  Defines the data sources.
 
@@ -47,9 +59,9 @@ locals {
     datastore       = "[${var.common_iso_datastore}] ${var.iso_datastore_path}/${var.iso_file}"
   }
   manifest_date   = formatdate("YYYY-MM-DD hh:mm:ss", timestamp())
-  manifest_path   = "${path.cwd}/manifests/"
-  manifest_output = "${local.manifest_path}${local.manifest_date}.json"
-  ovf_export_path = "${path.cwd}/artifacts/${local.vm_name}"
+  manifest_path   = "${var.packer_manifests_dir}/"
+  manifest_output = "${local.manifest_path}${local.manifest_date}-${var.packer_run_id}.json"
+  ovf_export_path = "${var.packer_artifacts_dir}/${local.vm_name}"
   data_source_content = {
     "/meta-data" = file("${abspath(path.root)}/data/meta-data")
     "/user-data" = templatefile("${abspath(path.root)}/data/user-data.pkrtpl.hcl", {

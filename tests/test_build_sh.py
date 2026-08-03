@@ -129,3 +129,11 @@ def test_distribution_menu_preserves_sorted_glob_record(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert re.search(r"^1: \*$", result.stdout, re.MULTILINE)
     assert not re.search(r"^\d+: build\.sh$", result.stdout, re.MULTILINE)
+
+
+def test_cli_values_are_not_interpreted_as_printf_formats() -> None:
+    result = invoke("--os", "%s%n")
+
+    assert result.returncode == 1
+    assert "Unsupported OS" in result.stdout
+    assert "%s%n" in result.stdout

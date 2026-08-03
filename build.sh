@@ -360,16 +360,16 @@ print_message() {
 
     case $type in
     error)
-        printf "\033[31m%s\033[0m$message"
+        printf '\033[31m\033[0m%s' "$message"
         ;;
     info)
-        printf "\033[37m%s\033[0m$message"
+        printf '\033[37m\033[0m%s' "$message"
         ;;
     warn)
-        printf "\033[33m%s\033[0m$message"
+        printf '\033[33m\033[0m%s' "$message"
         ;;
     debug)
-        printf "\033[34m%s\033[0m$message"
+        printf '\033[34m\033[0m%s' "$message"
         ;;
     *)
         printf "%s" "$message"
@@ -387,7 +387,7 @@ log_message() {
     local type=$1
     local message=$2
     if $logging_enabled; then
-        printf "$(date '+%Y-%m-%d %H:%M:%S') [%s]: %s\n" "$(echo "$type" | tr '[:lower:]' '[:upper:]')" "$message" >>"$log_file"
+        printf '%s [%s]: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$(echo "$type" | tr '[:lower:]' '[:upper:]')" "$message" >>"$log_file"
     fi
 }
 
@@ -425,7 +425,7 @@ select_os() {
     if [[ -n "$os" ]]; then
         # Check if the OS is supported.
         if ! array_contains "$os" "${os_array[@]}"; then
-            printf "\033[0;31m✘ Error:\033[0m Unsupported OS: \033[0;33m$os\033[0m.\n"
+            printf '\033[0;31m✘ Error:\033[0m Unsupported OS: \033[0;33m%s\033[0m.\n' "$os"
             printf "\033[0;34mℹ  Supported OS options are:\033[0m\n"
             for os_item in "${os_array[@]}"; do
                 printf "\033[0;34m- %s\033[0m\n" "$os_item"
@@ -441,7 +441,7 @@ select_os() {
     print_title
     printf "\nSelect a guest operating system:\n\n"
     for i in "${!os_array[@]}"; do
-        printf "$((i + 1)): ${os_array[$i]}\n"
+        printf '%d: %s\n' "$((i + 1))" "${os_array[$i]}"
     done
     printf "\nEnter \033[31mq\033[0m to quit or \033[34mi\033[0m for info.\n\n"
 
@@ -479,7 +479,7 @@ select_distribution() {
 
     # Check if the distribution descriptions are empty.
     if [ -z "$dist_descriptions" ]; then
-        printf "\nNo distributions found for $os.\n"
+        printf '\nNo distributions found for %s.\n' "$os"
         select_os
         return
     fi
@@ -490,8 +490,8 @@ select_distribution() {
     if [[ -n "$dist" ]]; then
         # Check if the distribution is supported.
         if ! array_contains "$dist" "${dist_array[@]}"; then
-            printf "\033[0;31m✘ Error:\033[0m Unsupported distribution: \033[0;33m$dist\033[0m.\n"
-            printf "\033[0;34mℹ Supported distributions for \033[0;36m$os\033[0;34m are:\033[0m\n"
+            printf '\033[0;31m✘ Error:\033[0m Unsupported distribution: \033[0;33m%s\033[0m.\n' "$dist"
+            printf '\033[0;34mℹ Supported distributions for \033[0;36m%s\033[0;34m are:\033[0m\n' "$os"
             for dist_item in "${dist_array[@]}"; do
                 printf "\033[0;34m- %s\033[0m\n" "$dist_item"
             done
@@ -548,8 +548,8 @@ select_version() {
     if [[ -n "$version" ]]; then
         # Check if the version is supported.
         if ! array_contains "$version" "${version_array[@]}"; then
-            printf "\033[0;31m✘ Error:\033[0m Unsupported version: \033[0;33m$version\033[0m.\n"
-            printf "\033[0;34mℹ Supported versions for \033[0;36m$dist\033[0;34m are:\033[0m\n"
+            printf '\033[0;31m✘ Error:\033[0m Unsupported version: \033[0;33m%s\033[0m.\n' "$version"
+            printf '\033[0;34mℹ Supported versions for \033[0;36m%s\033[0;34m are:\033[0m\n' "$dist"
             for version_item in "${version_array[@]}"; do
                 printf "\033[0;34m- %s\033[0m\n" "$version_item"
             done
@@ -569,7 +569,7 @@ select_version() {
     print_title
     printf "\nSelect a version:\n\n"
     for i in "${!version_array[@]}"; do
-        printf "$((i + 1)): $dist ${version_array[$i]}\n"
+        printf '%d: %s %s\n' "$((i + 1))" "$dist" "${version_array[$i]}"
     done
     printf "\n"
     prompt_user
@@ -604,8 +604,8 @@ select_edition() {
     if [[ -n "$edition" ]]; then
         # Check if the edition is supported.
         if ! array_contains "$edition" "${edition_array[@]}"; then
-            printf "\033[0;31m✘ Error:\033[0m Unsupported edition: \033[0;33m$edition\033[0m.\n"
-            printf "\033[0;34mℹ Supported editions for \033[0;36m$dist\033[0;34m version \033[0;36m$version\033[0;34m are:\033[0m\n"
+            printf '\033[0;31m✘ Error:\033[0m Unsupported edition: \033[0;33m%s\033[0m.\n' "$edition"
+            printf '\033[0;34mℹ Supported editions for \033[0;36m%s\033[0;34m version \033[0;36m%s\033[0;34m are:\033[0m\n' "$dist" "$version"
             for edition_item in "${edition_array[@]}"; do
                 printf "\033[0;34m- %s\033[0m\n" "$edition_item"
             done
@@ -620,7 +620,7 @@ select_edition() {
     clear
     printf "\nSelect an edition:\n\n"
     for i in "${!edition_array[@]}"; do
-        printf "$((i + 1)): $dist ${edition_array[$i]}\n"
+        printf '%d: %s %s\n' "$((i + 1))" "$dist" "${edition_array[$i]}"
     done
     printf "\n"
     prompt_user
@@ -678,7 +678,7 @@ select_build() {
     fi
 
     if [ ! -d "$INPUT_PATH" ]; then
-        printf "\n\033[0;31m✘ Error:\033[0m The build directory does not exist: \033[0;34m$INPUT_PATH\033[0m.\n"
+        printf '\n\033[0;31m✘ Error:\033[0m The build directory does not exist: \033[0;34m%s\033[0m.\n' "$INPUT_PATH"
 
         if [ "$auto_continue" = true ]; then
             printf "\n\033[0;36m➜ Auto-continue is enabled. Skipping user prompt and retrying...\033[0m\n"

@@ -443,7 +443,7 @@ def test_all_27_templates_implement_candidate_naming_contract():
 
 def test_supported_candidate_build_entry_points_use_force():
     expected_build_commands = {
-        "build.sh": 8,
+        "build.sh": 1,
         "build-ci.tmpl": 1,
         ".gitlab-ci.yml": 1,
         "docs/getting-started/build.md": 1,

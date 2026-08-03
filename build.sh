@@ -19,7 +19,6 @@ script_path=$(
 )
 
 run_check_dependencies=false
-run_check_jq=false
 run_show_help=false
 
 # This function prompts the user to press Enter to continue.
@@ -220,7 +219,6 @@ while (("$#")); do
     case "$1" in
     --json | -j | -J)
         json_path="$2"
-        run_check_jq=true
         shift 2
         ;;
     --deps | -d | -D)
@@ -252,7 +250,6 @@ while (("$#")); do
         shift
         ;;
     --debug | -b | -B)
-        debug=1
         debug_option="-debug"
         shift
         ;;
@@ -648,6 +645,30 @@ select_edition() {
     done
 }
 
+run_packer_build() {
+    local -a command=("$script_path/scripts/packer-run" -- build -force -on-error=ask)
+    if [[ -n "${debug_option:-}" ]]; then
+        command+=("$debug_option")
+    fi
+    command+=("${build_target_args[@]}")
+
+    local var_file
+    for var_file in "$@"; do
+        command+=("-var-file=$config_path/$var_file")
+    done
+    command+=("$INPUT_PATH")
+
+    if [ "$show_command" -eq 1 ]; then
+        local command_display
+        printf -v command_display '%q ' "${command[@]}"
+        printf "\n"
+        printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
+        printf '\n\e[34m%s\e[0m\n' "${command_display% }"
+    fi
+
+    "${command[@]}"
+}
+
 select_build() {
     if [[ "$dist" == *"Red Hat"* ]]; then
         dist_name="rhel"
@@ -792,129 +813,43 @@ select_build() {
 
     case "$dist" in
     "Debian" | "Ubuntu Server" | "AlmaLinux OS" | "Rocky Linux" | "Oracle Linux" | "CentOS Stream" | "Fedora Server")
-        var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "network_vars" "storage_vars" "BUILD_VARS")
         validate_linux_username "$config_path/build.pkrvars.hcl"
         printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-        command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
-
-        for var_file in "${var_files[@]}"; do
-            command+=" -var-file=\"$config_path/${!var_file}\""
-        done
-
-        command+=" \"$INPUT_PATH\""
-
-        if [ $show_command -eq 1 ]; then
-            printf "\n"
-            printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
-            printf "\n\e[34m%s\e[0m\n" "$command"
-        fi
-
-        eval "$command"
+        build_target_args=()
+        run_packer_build "$vsphere_vars" "$build_vars" "$ansible_vars" "$proxy_vars" "$common_vars" "$network_vars" "$storage_vars" "$BUILD_VARS"
         ;;
     "Red Hat Enterprise Linux")
-        var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "network_vars" "storage_vars" "rshm_vars" "BUILD_VARS")
         validate_linux_username "$config_path/build.pkrvars.hcl"
         printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-        command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
-
-        for var_file in "${var_files[@]}"; do
-            command+=" -var-file=\"$config_path/${!var_file}\""
-        done
-
-        command+=" \"$INPUT_PATH\""
-
-        if [ $show_command -eq 1 ]; then
-            printf "\n"
-            printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
-            printf "\n\e[34m%s\e[0m\n" "$command"
-        fi
-
-        eval "$command"
+        build_target_args=()
+        run_packer_build "$vsphere_vars" "$build_vars" "$ansible_vars" "$proxy_vars" "$common_vars" "$network_vars" "$storage_vars" "$rshm_vars" "$BUILD_VARS"
         ;;
     "VMware Photon OS")
-        var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "network_vars" "BUILD_VARS")
         validate_linux_username "$config_path/build.pkrvars.hcl"
         printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-        command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
-
-        for var_file in "${var_files[@]}"; do
-            command+=" -var-file=\"$config_path/${!var_file}\""
-        done
-
-        command+=" \"$INPUT_PATH\""
-
-        if [ $show_command -eq 1 ]; then
-            printf "\n"
-            printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
-            printf "\n\e[34m%s\e[0m\n" "$command"
-        fi
-
-        eval "$command"
+        build_target_args=()
+        run_packer_build "$vsphere_vars" "$build_vars" "$ansible_vars" "$proxy_vars" "$common_vars" "$network_vars" "$BUILD_VARS"
         ;;
     "SUSE Linux Enterprise Server")
-        var_files=("vsphere_vars" "build_vars" "ansible_vars" "network_vars" "proxy_vars" "common_vars" "scc_vars" "BUILD_VARS")
         validate_linux_username "$config_path/build.pkrvars.hcl"
         printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-        command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
-
-        for var_file in "${var_files[@]}"; do
-            command+=" -var-file=\"$config_path/${!var_file}\""
-        done
-
-        command+=" \"$INPUT_PATH\""
-
-        if [ $show_command -eq 1 ]; then
-            printf "\n"
-            printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
-            printf "\n\e[34m%s\e[0m\n" "$command"
-        fi
-
-        eval "$command"
+        build_target_args=()
+        run_packer_build "$vsphere_vars" "$build_vars" "$ansible_vars" "$network_vars" "$proxy_vars" "$common_vars" "$scc_vars" "$BUILD_VARS"
         ;;
     "Windows Server")
         case "$edition" in
         "Standard")
-            var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "BUILD_VARS")
             build_username=$(grep 'build_username' "$config_path/build.pkrvars.hcl" | awk -F '"' '{print $2}')
             validate_windows_username "$config_path/build.pkrvars.hcl"
             printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-            command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
-            command+=" --only=vsphere-iso.windows-server-standard-dexp,vsphere-iso.windows-server-standard-core"
-
-            for var_file in "${var_files[@]}"; do
-                command+=" -var-file=\"$config_path/${!var_file}\""
-            done
-
-            command+=" \"$INPUT_PATH\""
-
-            if [ $show_command -eq 1 ]; then
-                printf "\n"
-                printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
-                printf "\n\e[34m%s\e[0m\n" "$command"
-            fi
-
-            eval "$command"
+            build_target_args=("--only=vsphere-iso.windows-server-standard-dexp,vsphere-iso.windows-server-standard-core")
+            run_packer_build "$vsphere_vars" "$build_vars" "$ansible_vars" "$proxy_vars" "$common_vars" "$BUILD_VARS"
             ;;
         "Datacenter")
-            var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "BUILD_VARS")
             validate_windows_username "$config_path/build.pkrvars.hcl"
             printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-            command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
-            command+=" --only vsphere-iso.windows-server-datacenter-dexp,vsphere-iso.windows-server-datacenter-core"
-
-            for var_file in "${var_files[@]}"; do
-                command+=" -var-file=\"$config_path/${!var_file}\""
-            done
-
-            command+=" \"$INPUT_PATH\""
-
-            if [ $show_command -eq 1 ]; then
-                printf "\n"
-                printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
-                printf "\n\e[34m%s\e[0m\n" "$command"
-            fi
-
-            eval "$command"
+            build_target_args=("--only" "vsphere-iso.windows-server-datacenter-dexp,vsphere-iso.windows-server-datacenter-core")
+            run_packer_build "$vsphere_vars" "$build_vars" "$ansible_vars" "$proxy_vars" "$common_vars" "$BUILD_VARS"
             ;;
         *)
             print_message error "Unsupported $dist edition: $edition"
@@ -924,46 +859,16 @@ select_build() {
     "Windows Desktop")
         case "$edition" in
         "Enterprise")
-            var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "BUILD_VARS")
             validate_windows_username "$config_path/build.pkrvars.hcl"
             printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-            command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
-            command+=" --only vsphere-iso.windows-desktop-ent"
-
-            for var_file in "${var_files[@]}"; do
-                command+=" -var-file=\"$config_path/${!var_file}\""
-            done
-
-            command+=" \"$INPUT_PATH\""
-
-            if [ $show_command -eq 1 ]; then
-                printf "\n"
-                printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
-                printf "\n\e[34m%s\e[0m\n" "$command"
-            fi
-
-            eval "$command"
+            build_target_args=("--only" "vsphere-iso.windows-desktop-ent")
+            run_packer_build "$vsphere_vars" "$build_vars" "$ansible_vars" "$proxy_vars" "$common_vars" "$BUILD_VARS"
             ;;
         "Professional")
-            var_files=("vsphere_vars" "build_vars" "ansible_vars" "proxy_vars" "common_vars" "BUILD_VARS")
             validate_windows_username "$config_path/build.pkrvars.hcl"
             printf "Starting the build of %s %s...\n\n" "$dist" "$version"
-            command="\"$script_path/scripts/packer-run\" -- build -force -on-error=ask $debug_option"
-            command+=" --only vsphere-iso.windows-desktop-pro"
-
-            for var_file in "${var_files[@]}"; do
-                command+=" -var-file=\"$config_path/${!var_file}\""
-            done
-
-            command+=" \"$INPUT_PATH\""
-
-            if [ $show_command -eq 1 ]; then
-                printf "\n"
-                printf "\n\033[32mThe following command is ran for this build:\033[0m\n"
-                printf "\n\e[34m%s\e[0m\n" "$command"
-            fi
-
-            eval "$command"
+            build_target_args=("--only" "vsphere-iso.windows-desktop-pro")
+            run_packer_build "$vsphere_vars" "$build_vars" "$ansible_vars" "$proxy_vars" "$common_vars" "$BUILD_VARS"
             ;;
         *)
             print_message error "Unsupported edition: $dist $edition"

@@ -317,7 +317,7 @@ case $display_environmental_variables in
 	echo -e '\nvSphere Credentials'
 	echo - PKR_VAR_vsphere_endpoint: "$PKR_VAR_vsphere_endpoint"
 	echo - PKR_VAR_vsphere_username: "$PKR_VAR_vsphere_username"
-	echo - PKR_VAR_vsphere_password: "$PKR_VAR_vsphere_password"
+	echo - PKR_VAR_vsphere_password: "[REDACTED]"
 	echo - PKR_VAR_vsphere_insecure_connection: "$PKR_VAR_vsphere_insecure_connection"
 
 	#vSphere Settings
@@ -369,7 +369,7 @@ case $display_environmental_variables in
 		echo - PKR_VAR_communicator_proxy_host: "$PKR_VAR_communicator_proxy_host"
 		echo - PKR_VAR_communicator_proxy_port: "$PKR_VAR_communicator_proxy_port"
 		echo - PKR_VAR_communicator_proxy_username: "$PKR_VAR_communicator_proxy_username"
-		echo - PKR_VAR_communicator_proxy_password: "$PKR_VAR_communicator_proxy_password"
+		echo - PKR_VAR_communicator_proxy_password: "[REDACTED]"
 		;;
 	[nN][oO] | [nN]) ;;
 
@@ -380,24 +380,24 @@ case $display_environmental_variables in
 	# Default User Account Credentials
 	echo -e '\nDefault User Account Credentials'
 	echo - PKR_VAR_build_username: "$PKR_VAR_build_username"
-	echo - PKR_VAR_build_password: "$PKR_VAR_build_password"
-	echo - PKR_VAR_build_password_encrypted: "$PKR_VAR_build_password_encrypted"
-	echo - PKR_VAR_build_key: "$PKR_VAR_build_key"
+	echo - PKR_VAR_build_password: "[REDACTED]"
+	echo - PKR_VAR_build_password_encrypted: "[REDACTED]"
+	echo - PKR_VAR_build_key: "[REDACTED]"
 
 	# Ansible Credentials
 	echo -e '\nAnsible Credentials'
 	echo - PKR_VAR_ansible_username: "$PKR_VAR_ansible_username"
-	echo - PKR_VAR_ansible_key: "$PKR_VAR_ansible_key"
+	echo - PKR_VAR_ansible_key: "[REDACTED]"
 
 	# RedHat Subscription Manager Credentials
 	echo -e '\nRedHat Subscription Manager Credentials'
-	echo - PKR_VAR_rhsm_activation_key: "$PKR_VAR_rhsm_activation_key"
+	echo - PKR_VAR_rhsm_activation_key: "[REDACTED]"
 	echo - PKR_VAR_rhsm_organization: "$PKR_VAR_rhsm_organization"
 
 	# SUSE Customer Center Credentials
 	echo -e '\nSUSE Customer Center Credentials'
 	echo - PKR_VAR_scc_email: "$PKR_VAR_scc_email"
-	echo - PKR_VAR_scc_code: "$PKR_VAR_scc_code"
+	echo - PKR_VAR_scc_code: "[REDACTED]"
 
 	# HCP Packer
 	echo -e '\nHCP Packer'

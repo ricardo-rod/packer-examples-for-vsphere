@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -9,10 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build.sh"
 
 
-def invoke(*arguments: str) -> subprocess.CompletedProcess[str]:
+def invoke(
+    *arguments: str, input_text: str | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [str(BUILD), *arguments],
         cwd=ROOT,
+        input=input_text,
         text=True,
         capture_output=True,
         check=False,
@@ -96,3 +101,31 @@ def test_concatenated_cli_selections_are_rejected(
     assert result.returncode == 1
     assert rejection in result.stdout
     assert not_selected not in result.stdout
+
+
+def test_os_menu_preserves_output_records_with_spaces_and_globs(tmp_path: Path) -> None:
+    project = json.loads((ROOT / "project.json").read_text())
+    project["os"].append({"name": "Test OS *"})
+    project_path = tmp_path / "project.json"
+    project_path.write_text(json.dumps(project))
+
+    result = invoke("--json", str(project_path), input_text="q\n")
+
+    assert result.returncode == 0
+    assert re.search(r"^3: Test OS \*$", result.stdout, re.MULTILINE)
+
+
+def test_distribution_menu_preserves_sorted_glob_record(tmp_path: Path) -> None:
+    project = json.loads((ROOT / "project.json").read_text())
+    linux = next(item for item in project["os"] if item["name"] == "Linux")
+    glob_distribution = dict(linux["distributions"][0])
+    glob_distribution["description"] = "*"
+    linux["distributions"].append(glob_distribution)
+    project_path = tmp_path / "project.json"
+    project_path.write_text(json.dumps(project))
+
+    result = invoke("--json", str(project_path), "--os", "Linux", input_text="q\n")
+
+    assert result.returncode == 0
+    assert re.search(r"^1: \*$", result.stdout, re.MULTILINE)
+    assert not re.search(r"^\d+: build\.sh$", result.stdout, re.MULTILINE)

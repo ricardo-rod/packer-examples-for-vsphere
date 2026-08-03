@@ -276,8 +276,7 @@ if $run_check_dependencies; then
 fi
 
 # Set the default values for the variables.
-os_names=$(jq -r '.os[] | .name' "$json_path")
-os_array=($os_names)
+mapfile -t os_array < <(jq -r '.os[] | .name' "$json_path")
 
 # Get the project information from the JSON file.
 get_project_info() {
@@ -485,12 +484,8 @@ select_distribution() {
         return
     fi
 
-    # Convert the distribution descriptions to an array.
-    IFS=$'\n' read -rd '' -a dist_array <<<"$dist_descriptions"
-
-    # Sort the array.
-    IFS=$'\n' dist_array=($(sort <<<"${dist_array[*]}"))
-    unset IFS
+    # Convert the distribution descriptions to a sorted array.
+    mapfile -t dist_array < <(sort <<<"$dist_descriptions")
 
     if [[ -n "$dist" ]]; then
         # Check if the distribution is supported.

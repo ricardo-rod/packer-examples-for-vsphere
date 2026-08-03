@@ -113,7 +113,8 @@ check_jq() {
 
 check_ansible() {
     cmd="ansible"
-    local deps_version=$(jq -r --arg cmd $cmd '.dependencies[] | select(.name == $cmd ) | .version_requirement' $json_path)
+    local deps_version
+    deps_version=$(jq -r --arg cmd $cmd '.dependencies[] | select(.name == $cmd ) | .version_requirement' $json_path)
     required_version=$(echo "$deps_version" | tr -d '>=' | xargs)
     if ! command -v $cmd &>/dev/null; then
         echo -e "\033[0;31m[✘]\033[0m $cmd is not installed. $required_version or later is required."
@@ -129,7 +130,8 @@ check_ansible() {
 
 check_packer() {
     cmd="packer"
-    local deps_version=$(jq -r --arg cmd $cmd '.dependencies[] | select(.name == $cmd ) | .version_requirement' $json_path)
+    local deps_version
+    deps_version=$(jq -r --arg cmd $cmd '.dependencies[] | select(.name == $cmd ) | .version_requirement' $json_path)
     required_version=$(echo "$deps_version" | tr -d '>=' | xargs)
     if ! command -v $cmd &>/dev/null; then
         echo -e "\033[0;31m[✘]\033[0mP $cmd is not installed. $required_version or later is required."
@@ -378,7 +380,8 @@ print_message() {
 
     if $logging_enabled; then
         # Remove color formatting from the log message
-        local no_color_message=$(echo -e "$message" | sed -r "s/\x1b\[([0-9]{1,2}(;[0-9]{1,2})?)?[mGK]//g")]
+        local no_color_message
+        no_color_message=$(echo -e "$message" | sed -r "s/\x1b\[([0-9]{1,2}(;[0-9]{1,2})?)?[mGK]//g")]
         log_message "$type" "$no_color_message"
     fi
 }

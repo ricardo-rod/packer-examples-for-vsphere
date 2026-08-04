@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -27,6 +28,22 @@ PREVIOUS_PATTERN = re.compile(
 )
 REQUIRED_GOVC_ENV = ("GOVC_URL", "GOVC_USERNAME", "GOVC_PASSWORD")
 UNSAFE_GOVC_ENV = ("GOVC_DEBUG", "GOVC_TRACE")
+EVIDENCE_FIELDS = {
+    "candidate",
+    "candidate_build_timestamp",
+    "checks",
+    "golden",
+    "run_id",
+    "schema_version",
+    "validated_at",
+    "validation_clone",
+    "validation_type",
+}
+EVIDENCE_CHECKS = {
+    "build_credentials_rejected",
+    "first_boot_completed",
+    "operational_access_confirmed",
+}
 
 
 class PromotionError(RuntimeError):
@@ -125,6 +142,14 @@ def utc_timestamp(value: str | None = None) -> str:
             "invalid_timestamp", "promotion timestamp is invalid"
         ) from error
     return timestamp
+
+
+def timestamp_value(value: str, code: str) -> datetime:
+    try:
+        utc_timestamp(value)
+        return datetime.strptime(value, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    except PromotionError as error:
+        raise PromotionError(code, "validation evidence is invalid") from error
 
 
 def validate_name(value: str, field: str) -> str:
@@ -252,6 +277,7 @@ def parser() -> argparse.ArgumentParser:
     argument_parser.add_argument("--dry-run", action="store_true")
     argument_parser.add_argument("--promotion-time")
     argument_parser.add_argument("--record-path", type=Path)
+    argument_parser.add_argument("--validation-evidence", type=Path)
     return argument_parser
 
 
@@ -267,8 +293,91 @@ def validate_record_path(path: Path) -> Path:
     return path
 
 
+def reject_duplicate_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    document: dict[str, object] = {}
+    for key, value in pairs:
+        if key in document:
+            raise PromotionError("invalid_evidence", "validation evidence is invalid")
+        document[key] = value
+    return document
+
+
+def validation_evidence(
+    path: Path | None,
+    candidate: str,
+    candidate_timestamp: str,
+    run_id: str,
+    golden: str,
+    promotion_time: str,
+) -> dict[str, object]:
+    if path is None:
+        raise PromotionError("missing_evidence", "validation evidence is required")
+    path = validate_record_path(path)
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        try:
+            metadata = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or stat.S_IMODE(metadata.st_mode) != 0o600
+                or metadata.st_uid != os.getuid()
+                or metadata.st_size > 16_384
+            ):
+                raise PromotionError(
+                    "unsafe_evidence", "validation evidence is not a safe file"
+                )
+            with os.fdopen(descriptor, encoding="utf-8") as stream:
+                descriptor = -1
+                raw = stream.read()
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+    except (OSError, UnicodeError) as error:
+        raise PromotionError(
+            "unsafe_evidence", "validation evidence could not be read safely"
+        ) from error
+
+    try:
+        document = json.loads(raw, object_pairs_hook=reject_duplicate_fields)
+    except (json.JSONDecodeError, TypeError) as error:
+        raise PromotionError(
+            "invalid_evidence", "validation evidence is invalid"
+        ) from error
+    if not isinstance(document, dict) or set(document) != EVIDENCE_FIELDS:
+        raise PromotionError("invalid_evidence", "validation evidence is invalid")
+    canonical = json.dumps(document, separators=(",", ":"), sort_keys=True) + "\n"
+    if raw != canonical:
+        raise PromotionError("invalid_evidence", "validation evidence is invalid")
+
+    checks = document["checks"]
+    expected_clone = f"{candidate}-validation"
+    if (
+        document["schema_version"] != 1
+        or document["validation_type"] != "external-disposable-clone-first-boot"
+        or document["candidate"] != candidate
+        or document["candidate_build_timestamp"] != candidate_timestamp
+        or document["run_id"] != run_id
+        or document["golden"] != golden
+        or document["validation_clone"] != expected_clone
+        or not isinstance(checks, dict)
+        or set(checks) != EVIDENCE_CHECKS
+        or any(value is not True for value in checks.values())
+    ):
+        raise PromotionError("evidence_mismatch", "validation evidence does not match")
+
+    validated_at = document["validated_at"]
+    if not isinstance(validated_at, str):
+        raise PromotionError("invalid_evidence", "validation evidence is invalid")
+    built = timestamp_value(candidate_timestamp, "invalid_evidence")
+    validated = timestamp_value(validated_at, "invalid_evidence")
+    promoted = timestamp_value(promotion_time, "invalid_evidence")
+    if not built < validated <= promoted:
+        raise PromotionError("evidence_mismatch", "validation evidence does not match")
+    return document
+
+
 def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
-    base, _candidate_timestamp, run_id = parse_candidate(arguments.candidate)
+    base, candidate_timestamp, run_id = parse_candidate(arguments.candidate)
     golden = validate_name(f"{base}-golden", "golden name")
     if arguments.golden is not None and arguments.golden != golden:
         raise PromotionError(
@@ -279,7 +388,15 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
         f"{golden}-previous-{promotion_time}", "previous name"
     )
     temporary_name = validate_name(
-        f"{golden}-promoting-{_candidate_timestamp}-{run_id}", "temporary name"
+        f"{golden}-promoting-{candidate_timestamp}-{run_id}", "temporary name"
+    )
+    evidence = validation_evidence(
+        arguments.validation_evidence,
+        arguments.candidate,
+        candidate_timestamp,
+        run_id,
+        golden,
+        promotion_time,
     )
     govc = Govc(validate_environment())
     candidate_path = govc.exact_path(arguments.candidate, "m")
@@ -314,6 +431,8 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
         "candidate": arguments.candidate,
         "cleanup": "not_needed",
         "dry_run": arguments.dry_run,
+        "evidence_validated_at": evidence["validated_at"],
+        "evidence_validation_clone": evidence["validation_clone"],
         "golden": golden,
         "ok": True,
         "previous_golden": previous_name if golden_path is not None else None,

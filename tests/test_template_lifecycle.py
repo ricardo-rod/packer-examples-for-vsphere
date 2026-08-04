@@ -149,8 +149,30 @@ def invoke(
 
 
 def promotion_arguments(tmp_path: Path) -> list[str]:
+    evidence_path = tmp_path / "validation-evidence.json"
+    evidence = {
+        "candidate": CANDIDATE,
+        "candidate_build_timestamp": "20260803T120000Z",
+        "checks": {
+            "build_credentials_rejected": True,
+            "first_boot_completed": True,
+            "operational_access_confirmed": True,
+        },
+        "golden": GOLDEN,
+        "run_id": "run-alpha-01",
+        "schema_version": 1,
+        "validated_at": "20260803T123000Z",
+        "validation_clone": f"{CANDIDATE}-validation",
+        "validation_type": "external-disposable-clone-first-boot",
+    }
+    evidence_path.write_text(
+        json.dumps(evidence, separators=(",", ":"), sort_keys=True) + "\n"
+    )
+    evidence_path.chmod(0o600)
     return [
         CANDIDATE,
+        "--validation-evidence",
+        str(evidence_path),
         "--promotion-time",
         "20260803T130000Z",
         "--record-path",
@@ -321,7 +343,9 @@ def test_absent_candidate_and_govc_secret_output_are_redacted(
 ):
     environment, state_path, _log_path = govc_environment
     write_state(state_path, {})
-    result, payload = invoke(environment, tmp_path, CANDIDATE, "--dry-run")
+    result, payload = invoke(
+        environment, tmp_path, *promotion_arguments(tmp_path), "--dry-run"
+    )
     assert result.returncode == 2
     assert payload["error"]["code"] == "template_not_found"
 
@@ -348,7 +372,9 @@ def test_ineligible_candidate_is_rejected_before_mutation(
 ):
     environment, state_path, _log_path = govc_environment
     write_state(state_path, {f"{FOLDER}/{CANDIDATE}": candidate_state})
-    result, payload = invoke(environment, tmp_path, CANDIDATE, "--dry-run")
+    result, payload = invoke(
+        environment, tmp_path, *promotion_arguments(tmp_path), "--dry-run"
+    )
     assert result.returncode == 2
     assert payload["error"]["code"] == "ineligible_template"
     assert json.loads(state_path.read_text())["objects"] == {
@@ -362,10 +388,98 @@ def test_unsafe_connection_environment_is_rejected_without_leaking_secrets(
     environment, state_path, log_path = govc_environment
     write_state(state_path, {f"{FOLDER}/{CANDIDATE}": template()})
     environment["GOVC_URL"] = f"https://user:{SECRET}@vcenter.example.test/sdk"
-    result, payload = invoke(environment, tmp_path, CANDIDATE, "--dry-run")
+    result, payload = invoke(
+        environment, tmp_path, *promotion_arguments(tmp_path), "--dry-run"
+    )
     assert result.returncode == 2
     assert payload["error"]["code"] == "unsafe_environment"
     assert log_path.read_text() == ""
+
+
+def test_missing_validation_evidence_is_rejected_before_govc(
+    govc_environment: tuple[dict[str, str], Path, Path], tmp_path: Path
+):
+    environment, state_path, mutation_log = govc_environment
+    initial = {f"{FOLDER}/{CANDIDATE}": template()}
+    write_state(state_path, initial)
+    result, payload = invoke(
+        environment,
+        tmp_path,
+        CANDIDATE,
+        "--promotion-time",
+        "20260803T130000Z",
+    )
+    assert result.returncode == 2
+    assert payload["error"]["code"] == "missing_evidence"
+    assert json.loads(state_path.read_text())["objects"] == initial
+    assert mutation_log.read_text() == ""
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error_code"),
+    [
+        (
+            "candidate",
+            "linux-rhel-9-candidate-20260803T120000Z-run-alpha-01",
+            "evidence_mismatch",
+        ),
+        ("run_id", "different-run", "evidence_mismatch"),
+        ("candidate_build_timestamp", "20260803T120001Z", "evidence_mismatch"),
+        ("golden", "linux-rhel-9-golden", "evidence_mismatch"),
+        ("validated_at", "20260803T110000Z", "evidence_mismatch"),
+        ("validation_type", "in-guest-marker", "evidence_mismatch"),
+    ],
+)
+def test_mismatched_validation_evidence_never_reaches_govc(
+    govc_environment: tuple[dict[str, str], Path, Path],
+    tmp_path: Path,
+    field: str,
+    value: str,
+    error_code: str,
+):
+    environment, state_path, mutation_log = govc_environment
+    initial = {f"{FOLDER}/{CANDIDATE}": template()}
+    write_state(state_path, initial)
+    arguments = promotion_arguments(tmp_path)
+    evidence_path = Path(arguments[arguments.index("--validation-evidence") + 1])
+    evidence = json.loads(evidence_path.read_text())
+    evidence[field] = value
+    evidence_path.write_text(
+        json.dumps(evidence, separators=(",", ":"), sort_keys=True) + "\n"
+    )
+    result, payload = invoke(environment, tmp_path, *arguments)
+    assert result.returncode == 2
+    assert payload["error"]["code"] == error_code
+    assert json.loads(state_path.read_text())["objects"] == initial
+    assert mutation_log.read_text() == ""
+
+
+@pytest.mark.parametrize("unsafe_kind", ["mode", "symlink", "noncanonical"])
+def test_unsafe_validation_evidence_never_reaches_govc(
+    govc_environment: tuple[dict[str, str], Path, Path],
+    tmp_path: Path,
+    unsafe_kind: str,
+):
+    environment, state_path, mutation_log = govc_environment
+    initial = {f"{FOLDER}/{CANDIDATE}": template()}
+    write_state(state_path, initial)
+    arguments = promotion_arguments(tmp_path)
+    evidence_index = arguments.index("--validation-evidence") + 1
+    evidence_path = Path(arguments[evidence_index])
+    if unsafe_kind == "mode":
+        evidence_path.chmod(0o644)
+    elif unsafe_kind == "symlink":
+        target = tmp_path / "evidence-target.json"
+        evidence_path.rename(target)
+        evidence_path.symlink_to(target)
+    else:
+        document = json.loads(evidence_path.read_text())
+        evidence_path.write_text(json.dumps(document, indent=2) + "\n")
+    result, payload = invoke(environment, tmp_path, *arguments)
+    assert result.returncode == 2
+    assert payload["error"]["code"] in {"unsafe_evidence", "invalid_evidence"}
+    assert json.loads(state_path.read_text())["objects"] == initial
+    assert mutation_log.read_text() == ""
 
 
 def test_same_second_builds_have_distinct_candidate_names(tmp_path: Path):

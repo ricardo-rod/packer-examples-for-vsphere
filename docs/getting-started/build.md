@@ -166,9 +166,21 @@ For deterministic offline testing, set `PACKER_BUILD_TIMESTAMP` and `PACKER_RUN_
 ### Validate a candidate
 
 1. Complete the Packer build and record its exact candidate name.
-2. Run image validation against that candidate without renaming or rebuilding it.
-3. Confirm it is a powered-off vSphere VM Template in inventory.
-4. Preserve the validation evidence together with the Packer manifest.
+2. Clone that exact candidate to `<candidate>-validation` and boot it with deployment metadata.
+3. Prove first boot completed, operational access works, and the build credentials are rejected.
+4. Power off and remove the disposable clone after publishing the external validation evidence.
+
+The evidence file must be canonical compact JSON with a trailing newline, owned by the invoking user,
+mode `0600`, and stored at an absolute normalized path. It has this exact schema; timestamps use UTC
+`YYYYMMDDTHHMMSSZ` values, and `validated_at` must be later than the candidate build timestamp and no
+later than the promotion timestamp:
+
+```json
+{"candidate":"linux-ubuntu-24.04-candidate-20260803T120000Z-run-alpha-01","candidate_build_timestamp":"20260803T120000Z","checks":{"build_credentials_rejected":true,"first_boot_completed":true,"operational_access_confirmed":true},"golden":"linux-ubuntu-24.04-golden","run_id":"run-alpha-01","schema_version":1,"validated_at":"20260803T123000Z","validation_clone":"linux-ubuntu-24.04-candidate-20260803T120000Z-run-alpha-01-validation","validation_type":"external-disposable-clone-first-boot"}
+```
+
+An in-guest sealing marker is diagnostic only and cannot replace this external disposable-clone
+record.
 
 ### Promote a validated candidate
 
@@ -181,11 +193,13 @@ Always prove the exact plan first:
 ```shell
 scripts/promote-template \
     linux-ubuntu-24.04-candidate-20260803T120000Z-run-alpha-01 \
+    --validation-evidence /secure/validation/run-alpha-01.json \
     --dry-run
 ```
 
 After the dry-run JSON names the expected candidate, golden, and previous golden, run the same
-command without `--dry-run`. The command clones the candidate to a unique temporary target, verifies
+command without `--dry-run`. The command validates the candidate-bound evidence before resolving
+`govc`, clones the candidate to a unique temporary target, verifies
 the clone, marks it as a template, rotates an existing golden, and then renames the clone to golden.
 It never deletes the candidate. Promotion provenance is atomically published when practical under
 `$PACKER_MANIFESTS_DIR/promotions/`; use `--record-path` only with an absolute normalized path.

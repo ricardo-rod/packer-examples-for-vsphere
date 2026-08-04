@@ -1,0 +1,17 @@
+---
+- name: Validate the Linux sealing inputs
+  ansible.builtin.assert:
+    that:
+      - enable_cloudinit | bool
+      - build_username is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - ansible_username is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - build_username != ansible_username
+    fail_msg: Linux sealing requires cloud-init and distinct safe build identities.
+
+- name: Install the root-owned final sealing command
+  ansible.builtin.template:
+    src: seal-linux-image.sh.j2
+    dest: /usr/local/sbin/seal-linux-image
+    owner: root
+    group: root
+    mode: "0700"

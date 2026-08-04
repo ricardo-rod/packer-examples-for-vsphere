@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 077
+
+power_off() {
+    status=$?
+    trap - EXIT HUP INT TERM
+    sync || true
+    systemctl poweroff --no-block || shutdown -P now
+    exit "$status"
+}
+
+trap power_off EXIT HUP INT TERM
+
+[ "$(id -u)" -eq 0 ]
+command -v cloud-init >/dev/null 2>&1
+test -f /etc/cloud/cloud.cfg.d/90_dpkg.cfg
+grep -Eq '^datasource_list:.*VMware' /etc/cloud/cloud.cfg.d/90_dpkg.cfg
+
+for account in {{ build_username | quote }} {{ ansible_username | quote }}; do
+    home=$(getent passwd "$account" | cut -d: -f6)
+    test -n "$home"
+    rm -f "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"
+    passwd --lock "$account" >/dev/null
+    chage --expiredate 1 "$account"
+    rm -f "/etc/sudoers.d/$account"
+done
+
+cloud-init clean --logs --machine-id
+rm -rf /var/lib/cloud/data/* /var/lib/cloud/instance /var/lib/cloud/instances/*
+rm -rf /tmp/* /var/tmp/*
+
+install -d -o root -g root -m 0700 /var/lib/image-sealing
+cat > /var/lib/image-sealing/attestation.json.tmp <<'EOF'
+{"bootstrap":"cloud-init-vmware","credentials":"removed","platform":"linux","schema_version":1,"status":"sealed"}
+EOF
+chmod 0600 /var/lib/image-sealing/attestation.json.tmp
+mv /var/lib/image-sealing/attestation.json.tmp /var/lib/image-sealing/attestation.json
+rm -f /usr/local/sbin/seal-linux-image
+sync

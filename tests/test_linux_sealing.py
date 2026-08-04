@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLE = ROOT / "ansible/roles/seal"
+
+
+def test_sealing_role_installs_restricted_root_owned_command() -> None:
+    tasks = (ROLE / "tasks/main.yml").read_text()
+    assert "owner: root" in tasks
+    assert "group: root" in tasks
+    assert 'mode: "0700"' in tasks
+    assert "enable_cloudinit | bool" in tasks
+    assert "build_username != ansible_username" in tasks
+
+
+def test_final_command_has_fail_closed_credential_and_bootstrap_contract() -> None:
+    script = (ROLE / "templates/seal-linux-image.sh.j2").read_text()
+    assert "trap power_off EXIT HUP INT TERM" in script
+    assert script.index("command -v cloud-init") < script.index("passwd --lock")
+    assert script.index("datasource_list:.*VMware") < script.index("passwd --lock")
+    assert script.index("passwd --lock") < script.index("attestation.json.tmp")
+    assert script.index("attestation.json.tmp") < script.rindex("sync\n")
+    assert "authorized_keys" in script
+    assert 'rm -f "/etc/sudoers.d/$account"' in script
+    assert "chage --expiredate 1" in script
+    assert "cloud-init clean --logs --machine-id" in script
+    assert "rm -rf /tmp/* /var/tmp/*" in script
+    assert re.search(r"chmod 0600 .+attestation\.json\.tmp", script)
+
+
+def test_attestation_is_non_secret_and_restricted_to_contract_state() -> None:
+    script = (ROLE / "templates/seal-linux-image.sh.j2").read_text()
+    attestation = script.split("<<'EOF'\n", 1)[1].split("\nEOF", 1)[0]
+    assert set(re.findall(r'"([a-z_]+)":', attestation)) == {
+        "bootstrap",
+        "credentials",
+        "platform",
+        "schema_version",
+        "status",
+    }
+    assert not re.search(r"password|key|token|secret|username", attestation, re.I)

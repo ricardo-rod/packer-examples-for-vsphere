@@ -81,3 +81,17 @@ def test_all_linux_templates_seal_through_passwordless_final_shutdown() -> None:
 def test_sealing_role_is_last() -> None:
     playbook = (ROOT / "ansible/linux-playbook.yml").read_text()
     assert playbook.rstrip().endswith("- seal")
+
+
+def test_debian_11_installs_and_configures_cloud_init_before_sealing() -> None:
+    base = (ROOT / "ansible/roles/base/tasks/debian.yml").read_text()
+    configure = (ROOT / "ansible/roles/configure/tasks/debian.yml").read_text()
+    debian_11 = (ROOT / "builds/linux/debian/11/linux-debian.pkr.hcl").read_text()
+    playbook = (ROOT / "ansible/linux-playbook.yml").read_text()
+
+    assert "name: cloud-init" in base
+    assert "when: enable_cloudinit == 'true'" in base
+    assert "distribution_version'] | int) >= 12" not in base
+    assert "datasource_list: [ VMware, OVF, None ]" in configure
+    assert '"--extra-vars", "enable_cloudinit=true"' in debian_11
+    assert playbook.index("- base") < playbook.index("- seal")

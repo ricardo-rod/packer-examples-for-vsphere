@@ -186,6 +186,7 @@ Linux final sealing removes build and Ansible authorized keys and sudoers entrie
 identities from `sudo` and `wheel` when present, replaces their password hashes with a locked marker,
 expires the accounts, and assigns a non-login shell. Missing accounts or groups are handled safely so
 re-running the sealing command does not restore access.
+Debian 11 and later install and configure the same VMware cloud-init bootstrap before sealing.
 
 ### Promote a validated candidate
 

@@ -7,6 +7,14 @@ ROOT = Path(__file__).resolve().parents[1]
 ROLE = ROOT / "ansible/roles/seal"
 
 
+def linux_templates() -> list[Path]:
+    return [
+        template
+        for template in (ROOT / "builds/linux").glob("**/*.pkr.hcl")
+        if 'provisioner "ansible"' in template.read_text()
+    ]
+
+
 def test_sealing_role_installs_restricted_root_owned_command() -> None:
     tasks = (ROLE / "tasks/main.yml").read_text()
     assert "owner: root" in tasks
@@ -42,3 +50,20 @@ def test_attestation_is_non_secret_and_restricted_to_contract_state() -> None:
         "status",
     }
     assert not re.search(r"password|key|token|secret|username", attestation, re.I)
+
+
+def test_all_linux_templates_seal_through_passwordless_final_shutdown() -> None:
+    templates = linux_templates()
+    assert len(templates) == 23
+    for template in templates:
+        source = template.read_text()
+        assert (
+            'shutdown_command  = "sudo -n /usr/local/sbin/seal-linux-image"' in source
+        )
+        assert '"--extra-vars", "enable_cloudinit=true"' in source
+        assert "build_password}' | sudo" not in source
+
+
+def test_sealing_role_is_last() -> None:
+    playbook = (ROOT / "ansible/linux-playbook.yml").read_text()
+    assert playbook.rstrip().endswith("- seal")

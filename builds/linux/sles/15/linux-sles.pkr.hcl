@@ -153,7 +153,7 @@ source "vsphere-iso" "linux-sles" {
   ]
   ip_wait_timeout   = var.common_ip_wait_timeout
   ip_settle_timeout = var.common_ip_settle_timeout
-  shutdown_command  = "echo '${var.build_password}' | sudo -S -E shutdown -P now"
+  shutdown_command  = "sudo -n /usr/local/sbin/seal-linux-image"
   shutdown_timeout  = var.common_shutdown_timeout
 
   // Communicator Settings and Credentials
@@ -202,7 +202,7 @@ build {
       "--extra-vars", "build_key='${var.build_key}'",
       "--extra-vars", "ansible_username=${var.ansible_username}",
       "--extra-vars", "ansible_key='${var.ansible_key}'",
-      "--extra-vars", "enable_cloudinit=${var.vm_guest_os_cloudinit}",
+      "--extra-vars", "enable_cloudinit=true",
     ]
   }
 

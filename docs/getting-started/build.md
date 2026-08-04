@@ -172,8 +172,8 @@ For deterministic offline testing, set `PACKER_BUILD_TIMESTAMP` and `PACKER_RUN_
 
 The evidence file must be canonical compact JSON with a trailing newline, owned by the invoking user,
 mode `0600`, and stored at an absolute normalized path. It has this exact schema; timestamps use UTC
-`YYYYMMDDTHHMMSSZ` values, and `validated_at` must be later than the candidate build timestamp and no
-later than the promotion timestamp:
+`YYYYMMDDTHHMMSSZ` values. `validated_at` must be later than the candidate build timestamp, not in the
+future, and no more than one hour old according to promotion's current UTC clock:
 
 ```json
 {"artifact_identity":{"bios_uuid":"42000000-0000-0000-0000-000000000001","instance_uuid":"50000000-0000-0000-0000-000000000001","moref":"vm-101"},"candidate":"linux-ubuntu-24.04-candidate-20260803T120000Z-run-alpha-01","candidate_build_timestamp":"20260803T120000Z","checks":{"build_credentials_rejected":true,"first_boot_completed":true,"operational_access_confirmed":true},"golden":"linux-ubuntu-24.04-golden","run_id":"run-alpha-01","schema_version":1,"validated_at":"20260803T123000Z","validation_clone":"linux-ubuntu-24.04-candidate-20260803T120000Z-run-alpha-01-validation","validation_type":"external-disposable-clone-first-boot"}
@@ -184,6 +184,10 @@ record.
 The `artifact_identity` values must come from the exact candidate's pre-validation
 `govc vm.info -json` output. Promotion queries the current candidate again before mutation, so replacing a
 same-name candidate invalidates prior evidence.
+Every evidence path component must be owned by root or the invoking user and must not be group/other
+writable; symlinks are rejected during descriptor-relative traversal. The final regular file must be
+owned by the invoking user with exact mode `0600` and at most 16 KiB. A bounded
+`--max-evidence-age-seconds` override accepts only 300 through 86400 seconds.
 
 Linux final sealing removes build and Ansible authorized keys and sudoers entries, removes both
 identities from `sudo` and `wheel` when present, replaces their password hashes with a locked marker,

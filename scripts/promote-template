@@ -11,7 +11,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
@@ -297,6 +297,9 @@ def parser() -> argparse.ArgumentParser:
     argument_parser.add_argument("--promotion-time")
     argument_parser.add_argument("--record-path", type=Path)
     argument_parser.add_argument("--validation-evidence", type=Path)
+    argument_parser.add_argument(
+        "--max-evidence-age-seconds", type=evidence_age, default=3600
+    )
     return argument_parser
 
 
@@ -312,6 +315,16 @@ def validate_record_path(path: Path) -> Path:
     return path
 
 
+def evidence_age(value: str) -> int:
+    try:
+        seconds = int(value)
+    except ValueError as error:
+        raise PromotionError("invalid_cli", "command line is invalid") from error
+    if not 300 <= seconds <= 86_400:
+        raise PromotionError("invalid_cli", "command line is invalid")
+    return seconds
+
+
 def reject_duplicate_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     document: dict[str, object] = {}
     for key, value in pairs:
@@ -321,19 +334,36 @@ def reject_duplicate_fields(pairs: list[tuple[str, object]]) -> dict[str, object
     return document
 
 
-def validation_evidence(
-    path: Path | None,
-    candidate: str,
-    candidate_timestamp: str,
-    run_id: str,
-    golden: str,
-    promotion_time: str,
-) -> dict[str, object]:
-    if path is None:
-        raise PromotionError("missing_evidence", "validation evidence is required")
+def read_evidence(path: Path) -> str:
     path = validate_record_path(path)
+    directory = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        root_metadata = os.fstat(directory)
+        if root_metadata.st_uid != 0 or stat.S_IMODE(root_metadata.st_mode) & 0o022:
+            raise PromotionError(
+                "unsafe_evidence", "validation evidence path is unsafe"
+            )
+        for component in path.parts[1:-1]:
+            child = os.open(
+                component,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+                dir_fd=directory,
+            )
+            os.close(directory)
+            directory = child
+            metadata = os.fstat(directory)
+            if (
+                metadata.st_uid not in {0, os.getuid()}
+                or stat.S_IMODE(metadata.st_mode) & 0o022
+            ):
+                raise PromotionError(
+                    "unsafe_evidence", "validation evidence path is unsafe"
+                )
+        descriptor = os.open(
+            path.name,
+            os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW,
+            dir_fd=directory,
+        )
         try:
             metadata = os.fstat(descriptor)
             if (
@@ -347,7 +377,7 @@ def validation_evidence(
                 )
             with os.fdopen(descriptor, encoding="utf-8") as stream:
                 descriptor = -1
-                raw = stream.read()
+                return stream.read()
         finally:
             if descriptor >= 0:
                 os.close(descriptor)
@@ -355,6 +385,22 @@ def validation_evidence(
         raise PromotionError(
             "unsafe_evidence", "validation evidence could not be read safely"
         ) from error
+    finally:
+        os.close(directory)
+
+
+def validation_evidence(
+    path: Path | None,
+    candidate: str,
+    candidate_timestamp: str,
+    run_id: str,
+    golden: str,
+    current_time: datetime,
+    max_age_seconds: int,
+) -> dict[str, object]:
+    if path is None:
+        raise PromotionError("missing_evidence", "validation evidence is required")
+    raw = read_evidence(path)
 
     try:
         document = json.loads(raw, object_pairs_hook=reject_duplicate_fields)
@@ -390,8 +436,9 @@ def validation_evidence(
         raise PromotionError("invalid_evidence", "validation evidence is invalid")
     built = timestamp_value(candidate_timestamp, "invalid_evidence")
     validated = timestamp_value(validated_at, "invalid_evidence")
-    promoted = timestamp_value(promotion_time, "invalid_evidence")
-    if not built < validated <= promoted:
+    if not built < validated <= current_time or current_time - validated > timedelta(
+        seconds=max_age_seconds
+    ):
         raise PromotionError("evidence_mismatch", "validation evidence does not match")
     return document
 
@@ -410,6 +457,7 @@ def require_evidence_identity(
 
 
 def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
+    current_time = datetime.now(timezone.utc)
     base, candidate_timestamp, run_id = parse_candidate(arguments.candidate)
     golden = validate_name(f"{base}-golden", "golden name")
     if arguments.golden is not None and arguments.golden != golden:
@@ -429,7 +477,8 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
         candidate_timestamp,
         run_id,
         golden,
-        promotion_time,
+        current_time,
+        arguments.max_evidence_age_seconds,
     )
     govc = Govc(validate_environment())
     candidate_path = govc.exact_path(arguments.candidate, "m")

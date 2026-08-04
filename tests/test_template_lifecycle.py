@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ BASE = "linux-ubuntu-24.04"
 GOLDEN = f"{BASE}-golden"
 FOLDER = "/dc/vm/templates"
 SECRET = "password-secret-canary"
+EVIDENCE_ROOT = ROOT / ".test-validation-evidence"
 
 FAKE_GOVC = r"""#!/usr/bin/env python3
 import fnmatch
@@ -105,6 +108,12 @@ def template() -> dict[str, object]:
     return {"template": True, "power_state": "poweredOff"}
 
 
+@pytest.fixture(autouse=True)
+def clean_evidence_root():
+    yield
+    shutil.rmtree(EVIDENCE_ROOT, ignore_errors=True)
+
+
 @pytest.fixture
 def govc_environment(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
     bin_dir = tmp_path / "bin"
@@ -156,7 +165,12 @@ def invoke(
 
 
 def promotion_arguments(tmp_path: Path) -> list[str]:
-    evidence_path = tmp_path / "validation-evidence.json"
+    evidence_directory = EVIDENCE_ROOT / tmp_path.name
+    evidence_directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+    evidence_path = evidence_directory / "validation-evidence.json"
+    validated_at = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime(
+        "%Y%m%dT%H%M%SZ"
+    )
     evidence = {
         "artifact_identity": {
             "bios_uuid": "42000000-0000-0000-0000-000000000001",
@@ -173,7 +187,7 @@ def promotion_arguments(tmp_path: Path) -> list[str]:
         "golden": GOLDEN,
         "run_id": "run-alpha-01",
         "schema_version": 1,
-        "validated_at": "20260803T123000Z",
+        "validated_at": validated_at,
         "validation_clone": f"{CANDIDATE}-validation",
         "validation_type": "external-disposable-clone-first-boot",
     }
@@ -484,7 +498,9 @@ def test_replaced_same_name_candidate_rejects_replayed_evidence_without_mutation
     assert mutation_log.read_text() == ""
 
 
-@pytest.mark.parametrize("unsafe_kind", ["mode", "symlink", "noncanonical"])
+@pytest.mark.parametrize(
+    "unsafe_kind", ["mode", "symlink", "parent_mode", "parent_symlink", "noncanonical"]
+)
 def test_unsafe_validation_evidence_never_reaches_govc(
     govc_environment: tuple[dict[str, str], Path, Path],
     tmp_path: Path,
@@ -499,9 +515,15 @@ def test_unsafe_validation_evidence_never_reaches_govc(
     if unsafe_kind == "mode":
         evidence_path.chmod(0o644)
     elif unsafe_kind == "symlink":
-        target = tmp_path / "evidence-target.json"
+        target = evidence_path.with_name("evidence-target.json")
         evidence_path.rename(target)
         evidence_path.symlink_to(target)
+    elif unsafe_kind == "parent_mode":
+        evidence_path.parent.chmod(0o770)
+    elif unsafe_kind == "parent_symlink":
+        target = evidence_path.parent.with_name(f"{evidence_path.parent.name}-target")
+        evidence_path.parent.rename(target)
+        evidence_path.parent.symlink_to(target, target_is_directory=True)
     else:
         document = json.loads(evidence_path.read_text())
         evidence_path.write_text(json.dumps(document, indent=2) + "\n")
@@ -510,6 +532,59 @@ def test_unsafe_validation_evidence_never_reaches_govc(
     assert payload["error"]["code"] in {"unsafe_evidence", "invalid_evidence"}
     assert json.loads(state_path.read_text())["objects"] == initial
     assert mutation_log.read_text() == ""
+
+
+@pytest.mark.parametrize("offset", [timedelta(hours=-2), timedelta(minutes=5)])
+def test_stale_or_future_evidence_is_rejected_without_mutation(
+    govc_environment: tuple[dict[str, str], Path, Path],
+    tmp_path: Path,
+    offset: timedelta,
+):
+    environment, state_path, mutation_log = govc_environment
+    initial = {f"{FOLDER}/{CANDIDATE}": template()}
+    write_state(state_path, initial)
+    arguments = promotion_arguments(tmp_path)
+    evidence_path = Path(arguments[arguments.index("--validation-evidence") + 1])
+    evidence = json.loads(evidence_path.read_text())
+    evidence["validated_at"] = (datetime.now(timezone.utc) + offset).strftime(
+        "%Y%m%dT%H%M%SZ"
+    )
+    evidence_path.write_text(
+        json.dumps(evidence, separators=(",", ":"), sort_keys=True) + "\n"
+    )
+    result, payload = invoke(environment, tmp_path, *arguments)
+    assert result.returncode == 2
+    assert payload["error"]["code"] == "evidence_mismatch"
+    assert json.loads(state_path.read_text())["objects"] == initial
+    assert mutation_log.read_text() == ""
+
+
+@pytest.mark.parametrize("seconds", ["299", "86401", "true"])
+def test_evidence_age_override_is_bounded_before_govc(
+    govc_environment: tuple[dict[str, str], Path, Path],
+    tmp_path: Path,
+    seconds: str,
+):
+    environment, state_path, mutation_log = govc_environment
+    write_state(state_path, {f"{FOLDER}/{CANDIDATE}": template()})
+    result, payload = invoke(
+        environment,
+        tmp_path,
+        *promotion_arguments(tmp_path),
+        "--max-evidence-age-seconds",
+        seconds,
+    )
+    assert result.returncode == 2
+    assert payload["error"]["code"] == "invalid_cli"
+    assert mutation_log.read_text() == ""
+
+
+def test_evidence_reader_uses_validated_descriptor_and_openat_traversal() -> None:
+    source = PROMOTE.read_text()
+    assert "dir_fd=directory" in source
+    assert "os.O_NOFOLLOW" in source
+    assert "metadata = os.fstat(descriptor)" in source
+    assert "with os.fdopen(descriptor" in source
 
 
 def test_same_second_builds_have_distinct_candidate_names(tmp_path: Path):

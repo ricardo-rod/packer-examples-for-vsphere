@@ -29,6 +29,7 @@ PREVIOUS_PATTERN = re.compile(
 REQUIRED_GOVC_ENV = ("GOVC_URL", "GOVC_USERNAME", "GOVC_PASSWORD")
 UNSAFE_GOVC_ENV = ("GOVC_DEBUG", "GOVC_TRACE")
 EVIDENCE_FIELDS = {
+    "artifact_identity",
     "candidate",
     "candidate_build_timestamp",
     "checks",
@@ -120,6 +121,11 @@ class Govc:
             name = info["Name"]
             is_template = info["Config"]["Template"]
             power_state = info["Runtime"]["PowerState"]
+            artifact_identity = {
+                "bios_uuid": info["Config"]["Uuid"],
+                "instance_uuid": info["Config"]["InstanceUuid"],
+                "moref": info["Self"]["Value"],
+            }
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
             raise PromotionError(
                 "invalid_govc_response", "govc returned an invalid template description"
@@ -128,7 +134,19 @@ class Govc:
             raise PromotionError(
                 "inventory_name_mismatch", "inventory name did not match"
             )
-        return {"template": is_template is True, "power_state": power_state}
+        if any(
+            not isinstance(value, str)
+            or re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", value) is None
+            for value in artifact_identity.values()
+        ):
+            raise PromotionError(
+                "invalid_govc_response", "govc returned an invalid template description"
+            )
+        return {
+            "artifact_identity": artifact_identity,
+            "template": is_template is True,
+            "power_state": power_state,
+        }
 
 
 def utc_timestamp(value: str | None = None) -> str:
@@ -222,12 +240,13 @@ def validate_environment() -> str:
     return executable
 
 
-def require_eligible_template(govc: Govc, path: str, name: str) -> None:
+def require_eligible_template(govc: Govc, path: str, name: str) -> dict[str, object]:
     info = govc.template_info(path, name)
     if not info["template"] or info["power_state"] != "poweredOff":
         raise PromotionError(
             "ineligible_template", "template is not eligible for promotion"
         )
+    return info
 
 
 def previous_templates(govc: Govc, golden: str) -> list[str]:
@@ -352,7 +371,8 @@ def validation_evidence(
     checks = document["checks"]
     expected_clone = f"{candidate}-validation"
     if (
-        document["schema_version"] != 1
+        type(document["schema_version"]) is not int
+        or document["schema_version"] != 1
         or document["validation_type"] != "external-disposable-clone-first-boot"
         or document["candidate"] != candidate
         or document["candidate_build_timestamp"] != candidate_timestamp
@@ -374,6 +394,19 @@ def validation_evidence(
     if not built < validated <= promoted:
         raise PromotionError("evidence_mismatch", "validation evidence does not match")
     return document
+
+
+def require_evidence_identity(
+    evidence: dict[str, object], candidate_info: dict[str, object]
+) -> None:
+    identity = evidence["artifact_identity"]
+    if (
+        not isinstance(identity, dict)
+        or set(identity) != {"bios_uuid", "instance_uuid", "moref"}
+        or any(type(value) is not str for value in identity.values())
+        or identity != candidate_info["artifact_identity"]
+    ):
+        raise PromotionError("evidence_mismatch", "validation evidence does not match")
 
 
 def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
@@ -401,7 +434,10 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
     govc = Govc(validate_environment())
     candidate_path = govc.exact_path(arguments.candidate, "m")
     assert candidate_path is not None
-    require_eligible_template(govc, candidate_path, arguments.candidate)
+    candidate_info = require_eligible_template(
+        govc, candidate_path, arguments.candidate
+    )
+    require_evidence_identity(evidence, candidate_info)
     golden_path = govc.exact_path(golden, "m", required=False)
     if golden_path is not None:
         require_eligible_template(govc, golden_path, golden)

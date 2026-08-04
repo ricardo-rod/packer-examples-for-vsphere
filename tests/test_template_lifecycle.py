@@ -55,8 +55,15 @@ elif command == "vm.info":
     item = state["objects"].get(path)
     if item is None:
         raise SystemExit(1)
+    identity = item.get("artifact_identity", {
+        "bios_uuid": "42000000-0000-0000-0000-000000000001",
+        "instance_uuid": "50000000-0000-0000-0000-000000000001",
+        "moref": "vm-101",
+    })
     print(json.dumps({"VirtualMachines": [{"Name": pathlib.PurePosixPath(path).name,
-        "Config": {"Template": item["template"]},
+        "Self": {"Value": identity["moref"]},
+        "Config": {"Template": item["template"], "Uuid": identity["bios_uuid"],
+        "InstanceUuid": identity["instance_uuid"]},
         "Runtime": {"PowerState": item["power_state"]}}]}))
 elif command == "vm.clone":
     log_mutation()
@@ -151,6 +158,11 @@ def invoke(
 def promotion_arguments(tmp_path: Path) -> list[str]:
     evidence_path = tmp_path / "validation-evidence.json"
     evidence = {
+        "artifact_identity": {
+            "bios_uuid": "42000000-0000-0000-0000-000000000001",
+            "instance_uuid": "50000000-0000-0000-0000-000000000001",
+            "moref": "vm-101",
+        },
         "candidate": CANDIDATE,
         "candidate_build_timestamp": "20260803T120000Z",
         "checks": {
@@ -428,13 +440,14 @@ def test_missing_validation_evidence_is_rejected_before_govc(
         ("golden", "linux-rhel-9-golden", "evidence_mismatch"),
         ("validated_at", "20260803T110000Z", "evidence_mismatch"),
         ("validation_type", "in-guest-marker", "evidence_mismatch"),
+        ("schema_version", True, "evidence_mismatch"),
     ],
 )
 def test_mismatched_validation_evidence_never_reaches_govc(
     govc_environment: tuple[dict[str, str], Path, Path],
     tmp_path: Path,
     field: str,
-    value: str,
+    value: object,
     error_code: str,
 ):
     environment, state_path, mutation_log = govc_environment
@@ -451,6 +464,23 @@ def test_mismatched_validation_evidence_never_reaches_govc(
     assert result.returncode == 2
     assert payload["error"]["code"] == error_code
     assert json.loads(state_path.read_text())["objects"] == initial
+    assert mutation_log.read_text() == ""
+
+
+def test_replaced_same_name_candidate_rejects_replayed_evidence_without_mutation(
+    govc_environment: tuple[dict[str, str], Path, Path], tmp_path: Path
+):
+    environment, state_path, mutation_log = govc_environment
+    replacement = template()
+    replacement["artifact_identity"] = {
+        "bios_uuid": "42000000-0000-0000-0000-000000000099",
+        "instance_uuid": "50000000-0000-0000-0000-000000000099",
+        "moref": "vm-999",
+    }
+    write_state(state_path, {f"{FOLDER}/{CANDIDATE}": replacement})
+    result, payload = invoke(environment, tmp_path, *promotion_arguments(tmp_path))
+    assert result.returncode == 2
+    assert payload["error"]["code"] == "evidence_mismatch"
     assert mutation_log.read_text() == ""
 
 

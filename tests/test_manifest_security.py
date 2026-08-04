@@ -68,3 +68,21 @@ def test_manifest_projection_does_not_disclose_runtime_canary() -> None:
         )
         serialized = json.dumps({"custom_data": projected})
         assert canary not in serialized, template.relative_to(ROOT)
+
+
+def test_ansible_extra_vars_do_not_contain_secret_values() -> None:
+    forbidden = {
+        "build_password",
+        "build_password_encrypted",
+        "communicator_proxy_password",
+        "rhsm_activation_key",
+        "scc_code",
+        "vsphere_password",
+    }
+    templates = manifest_templates()
+    assert len(templates) == 27
+    for template in templates:
+        source = template.read_text()
+        extra_arguments = source.split("extra_arguments = [", 1)[1].split("]", 1)[0]
+        references = set(re.findall(r"\$\{var\.([A-Za-z0-9_]+)\}", extra_arguments))
+        assert references.isdisjoint(forbidden), template.relative_to(ROOT)

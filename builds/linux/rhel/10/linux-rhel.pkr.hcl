@@ -237,7 +237,8 @@ build {
     roles_path             = "${path.cwd}/ansible/roles"
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${path.cwd}/ansible/ansible.cfg",
-      "ANSIBLE_PYTHON_INTERPRETER=/usr/libexec/platform-python"
+      "ANSIBLE_PYTHON_INTERPRETER=/usr/libexec/platform-python",
+      "PACKER_RHSM_ACTIVATION_KEY=${var.rhsm_activation_key}"
     ]
     extra_arguments = [
       "--extra-vars", "display_skipped_hosts=false",
@@ -246,7 +247,7 @@ build {
       "--extra-vars", "ansible_username=${var.ansible_username}",
       "--extra-vars", "ansible_key='${var.ansible_key}'",
       "--extra-vars", "enable_cloudinit=true",
-      "--extra-vars", "rhsm_activation_key=${var.rhsm_activation_key}",
+      "--extra-vars", "rhsm_activation_key={{ lookup('env', 'PACKER_RHSM_ACTIVATION_KEY') }}",
       "--extra-vars", "rhsm_organization=${var.rhsm_organization}",
     ]
   }

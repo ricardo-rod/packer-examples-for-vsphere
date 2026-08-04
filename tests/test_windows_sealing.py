@@ -23,7 +23,7 @@ def test_windows_role_rejects_builtin_administrator_and_restricts_script() -> No
     assert "ansible.windows.win_acl" in tasks
     assert "NT AUTHORITY\\SYSTEM" in tasks
     assert "BUILTIN\\Administrators" in tasks
-    assert "rights: ReadAndExecute" in tasks
+    assert "rights: ReadAndExecute" not in tasks
 
 
 def test_windows_final_shutdown_disables_build_access_before_sysprep() -> None:
@@ -32,7 +32,10 @@ def test_windows_final_shutdown_disables_build_access_before_sysprep() -> None:
     assert "DefaultPassword" in script
     assert "'/generalize', '/oobe', '/shutdown', '/quiet', '/mode:vm'" in script
     assert "Stop-Computer -Force" in script
-    assert "finally" in script
+    assert "finally" not in script
+    assert "catch" in script
+    assert script.index("$sysprepScheduledShutdown = $true") < script.index("catch")
+    assert "if (-not $sysprepScheduledShutdown)" in script
 
 
 def test_windows_installation_credentials_and_setup_caches_are_scrubbed() -> None:
@@ -88,9 +91,22 @@ def test_all_windows_templates_use_generalizing_final_shutdown() -> None:
         )
 
         variables = (template.parent / "variables.pkr.hcl").read_text()
-        assert "ImageSealing\\\\Seal-WindowsImage.ps1" in variables
+        assert 'default     = "schtasks.exe /Run /TN ImageSealing"' in variables
 
 
 def test_windows_sealing_role_is_last() -> None:
     playbook = (ROOT / "ansible/windows-playbook.yml").read_text()
     assert playbook.rstrip().endswith("- seal_windows")
+
+
+def test_windows_handoff_runs_as_system_with_one_successful_shutdown_request() -> None:
+    tasks = (ROLE / "tasks/main.yml").read_text()
+    script = (ROLE / "templates/Seal-WindowsImage.ps1.j2").read_text()
+    assert "New-ScheduledTaskPrincipal -UserId 'SYSTEM'" in tasks
+    assert "Register-ScheduledTask -TaskName 'ImageSealing'" in tasks
+    assert "Unregister-ScheduledTask -TaskName 'ImageSealing'" in script
+    assert script.count("'/shutdown'") == 1
+    assert script.count("Stop-Computer -Force") == 1
+    assert script.index("Start-Process") < script.index(
+        "$sysprepScheduledShutdown = $true"
+    )

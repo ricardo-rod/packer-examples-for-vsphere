@@ -4,8 +4,10 @@ Set-StrictMode -Version Latest
 $sealingRoot = 'C:\ProgramData\ImageSealing'
 $attestation = Join-Path $sealingRoot 'attestation.json'
 $sysprep = Join-Path $env:SystemRoot 'System32\Sysprep\Sysprep.exe'
+$sysprepScheduledShutdown = $false
 
 try {
+    Unregister-ScheduledTask -TaskName 'ImageSealing' -Confirm:$false -ErrorAction SilentlyContinue
     $buildAccount = Get-LocalUser -Name '{{ build_username }}'
     Disable-LocalUser -InputObject $buildAccount
 
@@ -55,7 +57,11 @@ try {
     if ($process.ExitCode -ne 0) {
         throw 'Windows generalization failed.'
     }
+    $sysprepScheduledShutdown = $true
 }
-finally {
-    Stop-Computer -Force
+catch {
+    if (-not $sysprepScheduledShutdown) {
+        Stop-Computer -Force
+    }
+    throw
 }

@@ -193,6 +193,9 @@ fallbacks and records sealed or failed state. Software cannot mathematically gua
 poweroff, so disposable-clone validation and promotion evidence remain mandatory.
 Windows final sealing clears Winlogon autologon identity and password values and removes known
 Panther, UnattendGC, Sysprep, and temporary answer-file/setup-log locations before generalization.
+Packer hands final Windows sealing to a restricted SYSTEM scheduled task. Successful Sysprep owns the
+single shutdown request; forced shutdown is only a pre-scheduling failure fallback. The WinRM
+disconnect timing still requires proof in a controlled image build.
 
 ### Promote a validated candidate
 

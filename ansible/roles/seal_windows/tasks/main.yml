@@ -36,6 +36,11 @@
       rights: FullControl
     - user: BUILTIN\Administrators
       rights: FullControl
-    - user: "{{ build_username }}"
-      rights: ReadAndExecute
   no_log: true
+
+- name: Register the SYSTEM sealing handoff task
+  ansible.windows.win_powershell:
+    script: |
+      $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\ProgramData\ImageSealing\Seal-WindowsImage.ps1'
+      $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+      Register-ScheduledTask -TaskName 'ImageSealing' -Action $action -Principal $principal -Force | Out-Null

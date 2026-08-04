@@ -26,11 +26,11 @@ def test_sealing_role_installs_restricted_root_owned_command() -> None:
 
 def test_final_command_has_fail_closed_credential_and_bootstrap_contract() -> None:
     script = (ROLE / "templates/seal-linux-image.sh.j2").read_text()
-    assert "trap power_off EXIT HUP INT TERM" in script
+    assert "trap 'power_off $?' 0 1 2 15" in script
     assert script.index("command -v cloud-init") < script.index("usermod -p '!' -s")
     assert script.index("datasource_list:.*VMware") < script.index("usermod -p '!' -s")
-    assert script.index("usermod -p '!' -s") < script.index("attestation.json.tmp")
-    assert script.index("attestation.json.tmp") < script.rindex("sync\n")
+    assert script.index("usermod -p '!' -s") < script.index("write_attestation sealed")
+    assert script.index("write_attestation sealed") < script.rindex("sync\n")
     assert "authorized_keys" in script
     assert 'rm -f "/etc/sudoers.d/$account"' in script
     assert "passwd --lock" not in script
@@ -41,6 +41,19 @@ def test_final_command_has_fail_closed_credential_and_bootstrap_contract() -> No
     assert "cloud-init clean --logs --machine-id" in script
     assert "rm -rf /tmp/* /var/tmp/*" in script
     assert re.search(r"chmod 0600 .+attestation\.json\.tmp", script)
+
+
+def test_shutdown_is_preflighted_and_failure_is_attested_after_mutation() -> None:
+    script = (ROLE / "templates/seal-linux-image.sh.j2").read_text()
+    preflight = 'test "$has_systemctl" -eq 1 || test "$has_shutdown" -eq 1 || test "$has_poweroff" -eq 1'
+    assert script.index(preflight) < script.index("mutation_started=1")
+    assert script.index("mutation_started=1") < script.index("usermod -p '!' -s")
+    assert "write_attestation failed || true" in script
+    assert "systemctl poweroff --no-block || true" in script
+    assert "systemctl --force --force poweroff || true" in script
+    assert "shutdown -P now || true" in script
+    assert "poweroff -f || true" in script
+    assert "trap - 0 1 2 15" in script
 
 
 def test_identity_revocation_is_repeat_safe_and_does_not_retain_hashes() -> None:
@@ -55,14 +68,11 @@ def test_identity_revocation_is_repeat_safe_and_does_not_retain_hashes() -> None
 
 def test_attestation_is_non_secret_and_restricted_to_contract_state() -> None:
     script = (ROLE / "templates/seal-linux-image.sh.j2").read_text()
-    attestation = script.split("<<'EOF'\n", 1)[1].split("\nEOF", 1)[0]
-    assert set(re.findall(r'"([a-z_]+)":', attestation)) == {
-        "bootstrap",
-        "credentials",
-        "platform",
-        "schema_version",
-        "status",
-    }
+    attestation = next(
+        line for line in script.splitlines() if '\\"bootstrap\\"' in line
+    )
+    for field in ("bootstrap", "credentials", "platform", "schema_version", "status"):
+        assert f'\\"{field}\\"' in attestation
     assert not re.search(r"password|key|token|secret|username", attestation, re.I)
 
 

@@ -187,6 +187,10 @@ identities from `sudo` and `wheel` when present, replaces their password hashes 
 expires the accounts, and assigns a non-login shell. Missing accounts or groups are handled safely so
 re-running the sealing command does not restore access.
 Debian 11 and later install and configure the same VMware cloud-init bootstrap before sealing.
+The Linux command verifies at least one shutdown mechanism before changing credentials. After
+credential mutation starts, every exit requests poweroff through available systemd and non-systemd
+fallbacks and records sealed or failed state. Software cannot mathematically guarantee physical
+poweroff, so disposable-clone validation and promotion evidence remain mandatory.
 
 ### Promote a validated candidate
 

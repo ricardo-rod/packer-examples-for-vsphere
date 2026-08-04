@@ -5,24 +5,56 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 umask 077
 
-power_off() {
-    status=$?
-    trap - EXIT HUP INT TERM
-    sync || true
-    systemctl poweroff --no-block || shutdown -P now
-    exit "$status"
+write_attestation() {
+    status=$1
+    install -d -o root -g root -m 0700 /var/lib/image-sealing || return
+    printf '%s\n' "{\"bootstrap\":\"cloud-init-vmware\",\"credentials\":\"removed\",\"platform\":\"linux\",\"schema_version\":1,\"status\":\"$status\"}" > /var/lib/image-sealing/attestation.json.tmp || return
+    chmod 0600 /var/lib/image-sealing/attestation.json.tmp || return
+    mv /var/lib/image-sealing/attestation.json.tmp /var/lib/image-sealing/attestation.json
 }
 
-trap power_off EXIT HUP INT TERM
+power_off() {
+    status=$1
+    trap - 0 1 2 15
+    if test "$mutation_started" -eq 1 && test "$sealing_complete" -eq 0; then
+        write_attestation failed || true
+    fi
+    sync || true
+    if test "$has_systemctl" -eq 1; then
+        systemctl poweroff --no-block || true
+        sleep 2
+        systemctl --force --force poweroff || true
+    fi
+    if test "$has_shutdown" -eq 1; then
+        shutdown -P now || true
+    fi
+    if test "$has_poweroff" -eq 1; then
+        poweroff -f || true
+    fi
+    exit "$status"
+}
 
 [ "$(id -u)" -eq 0 ]
 command -v cloud-init >/dev/null 2>&1
 command -v chage >/dev/null 2>&1
 command -v getent >/dev/null 2>&1
 command -v gpasswd >/dev/null 2>&1
+command -v sleep >/dev/null 2>&1
 command -v usermod >/dev/null 2>&1
 test -f /etc/cloud/cloud.cfg.d/90_dpkg.cfg
 grep -Eq '^datasource_list:.*VMware' /etc/cloud/cloud.cfg.d/90_dpkg.cfg
+
+has_systemctl=0
+has_shutdown=0
+has_poweroff=0
+command -v systemctl >/dev/null 2>&1 && has_systemctl=1
+command -v shutdown >/dev/null 2>&1 && has_shutdown=1
+command -v poweroff >/dev/null 2>&1 && has_poweroff=1
+test "$has_systemctl" -eq 1 || test "$has_shutdown" -eq 1 || test "$has_poweroff" -eq 1
+
+mutation_started=0
+sealing_complete=0
+trap 'power_off $?' 0 1 2 15
 
 nologin_shell=/bin/false
 for candidate in /usr/sbin/nologin /sbin/nologin; do
@@ -32,6 +64,7 @@ for candidate in /usr/sbin/nologin /sbin/nologin; do
     fi
 done
 
+mutation_started=1
 for account in {{ build_username | quote }} {{ ansible_username | quote }}; do
     if passwd_entry=$(getent passwd "$account"); then
         home=$(printf '%s\n' "$passwd_entry" | cut -d: -f6)
@@ -56,11 +89,7 @@ cloud-init clean --logs --machine-id
 rm -rf /var/lib/cloud/data/* /var/lib/cloud/instance /var/lib/cloud/instances/*
 rm -rf /tmp/* /var/tmp/*
 
-install -d -o root -g root -m 0700 /var/lib/image-sealing
-cat > /var/lib/image-sealing/attestation.json.tmp <<'EOF'
-{"bootstrap":"cloud-init-vmware","credentials":"removed","platform":"linux","schema_version":1,"status":"sealed"}
-EOF
-chmod 0600 /var/lib/image-sealing/attestation.json.tmp
-mv /var/lib/image-sealing/attestation.json.tmp /var/lib/image-sealing/attestation.json
+write_attestation sealed
+sealing_complete=1
 rm -f /usr/local/sbin/seal-linux-image
 sync

@@ -42,17 +42,17 @@ ansible_username="ansible"
 
 # Packer Logging
 while true; do
-    read -r -p "Enable logging for Packer? (y/n): " enable_logging_input
+    read -e -r -p "Enable logging for Packer? (y/n): " enable_logging_input
     case $enable_logging_input in
     [yY][eE][sS] | [yY])
         enable_logging=true
         while true; do
-            read -r -p "Enable log to file? (y/n): " enable_log_path_input
+            read -e -r -p "Enable log to file? (y/n): " enable_log_path_input
             case $enable_log_path_input in
             [yY][eE][sS] | [yY])
                 enable_log_path=true
                 while true; do
-                    read -r -p "Enter the log path (e.g. /tmp/packer/): " log_dir_input
+                    read -e -r -p "Enter the log path (e.g. /tmp/packer/): " log_dir_input
                     if [[ -n "$log_dir_input" ]]; then
                         if test -d "$log_dir_input"; then
                             log_dir="$log_dir_input"
@@ -93,11 +93,11 @@ done
 
 # vSphere Credentials
 echo -e '\n> Set the vSphere credentials.'
-read -r -p "Enter the FQDN of your vCenter Server instance: " vsphere_endpoint
-read -r -p "Enter the username for the user account: " vsphere_username
-read -r -s -p "Enter the password for the user account: " vsphere_password
+read -e -r -p "Enter the FQDN of your vCenter Server instance: " vsphere_endpoint
+read -e -r -p "Enter the username for the user account: " vsphere_username
+read -e -r -s -p "Enter the password for the user account: " vsphere_password
 echo # Needed for line break.
-read -r -p "Skip vCenter Server instance SSL verification? (y/n): " skip_ssl_verification
+read -e -r -p "Skip vCenter Server instance SSL verification? (y/n): " skip_ssl_verification
 case $skip_ssl_verification in
 [yY][eE][sS] | [yY])
 	vsphere_insecure_connection=true
@@ -112,53 +112,53 @@ esac
 
 # vSphere Settings
 echo -e '\n> Set the vSphere settings.'
-read -r -p "Enter the vSphere datacenter name: " vsphere_datacenter
-read -r -p "Enter the vSphere cluster name: " vsphere_cluster
-read -r -p "Enter the ESXi host FQDN or IP: " vsphere_host
-read -r -p "Enter the datastore name virtual machines: " vsphere_datastore
-read -r -p "Enter the network name: " vsphere_network
-read -r -p "Enter the folder name: " vsphere_folder
-read -r -p "Enter the resource pool name: " vsphere_resource_pool
-read -r -p "Set the host for datastore uploads (recommended: ""${vsphere_set_host_for_datastore_uploads}""): " vsphere_set_host_for_datastore_uploads
-read -r -p "Enter the content library name: " common_content_library_name
-read -r -p "Enter the datastore name for .iso files: " common_iso_datastore
+read -e -r -p "Enter the vSphere datacenter name: " vsphere_datacenter
+read -e -r -p "Enter the vSphere cluster name: " vsphere_cluster
+read -e -r -p "Enter the ESXi host FQDN or IP: " vsphere_host
+read -e -r -p "Enter the datastore name virtual machines: " vsphere_datastore
+read -e -r -p "Enter the network name: " vsphere_network
+read -e -r -p "Enter the folder name: " vsphere_folder
+read -e -r -p "Enter the resource pool name: " vsphere_resource_pool
+read -e -r -p "Set the host for datastore uploads (recommended: ""${vsphere_set_host_for_datastore_uploads}""): " vsphere_set_host_for_datastore_uploads
+read -e -r -p "Enter the content library name: " common_content_library_name
+read -e -r -p "Enter the datastore name for .iso files: " common_iso_datastore
 
 echo -e '\n> Set the common virtual machine settings.'
 # Virtual Machine Settings
-read -r -p "Enter the virtual hardware version (recommended: ""${common_vm_version}""): " common_vm_version
-read -r -p "Enable VMware Tools upgrade (recommended: ""${common_tools_upgrade_policy}""): " common_tools_upgrade_policy
-read -r -p "Remove CD-ROMs (recommended: ""${common_remove_cdrom}""): " common_remove_cdrom
+read -e -r -p "Enter the virtual hardware version (recommended: ""${common_vm_version}""): " common_vm_version
+read -e -r -p "Enable VMware Tools upgrade (recommended: ""${common_tools_upgrade_policy}""): " common_tools_upgrade_policy
+read -e -r -p "Remove CD-ROMs (recommended: ""${common_remove_cdrom}""): " common_remove_cdrom
 echo -e '\n> Set the common template and content library settings.'
 # Template and Content Library Settings
-read -r -p "Convert to a template (recommended: ""${common_template_conversion}""): " common_template_conversion
-read -r -p "Export OVF Template to the content library (recommended: ""${common_content_library_ovf}""): " common_content_library_ovf
-read -r -p "Destroy virtual machine artifact (recommended: ""${common_content_library_destroy}""): " common_content_library_destroy
-read -r -p "Skip export to content library (recommended: ""${common_content_library_skip_export}""): " common_content_library_skip_export
+read -e -r -p "Convert to a template (recommended: ""${common_template_conversion}""): " common_template_conversion
+read -e -r -p "Export OVF Template to the content library (recommended: ""${common_content_library_ovf}""): " common_content_library_ovf
+read -e -r -p "Destroy virtual machine artifact (recommended: ""${common_content_library_destroy}""): " common_content_library_destroy
+read -e -r -p "Skip export to content library (recommended: ""${common_content_library_skip_export}""): " common_content_library_skip_export
 echo -e '\n> Set the common OVF export settings.'
 # OVF Export Settings
-read -r -p "Export as an OVF artifact (recommended: ""${common_ovf_export_enabled}""): " common_ovf_export_enabled
-read -r -p "Overwrite an existing OVF artifact (recommended: ""${common_ovf_export_overwrite}""): " common_ovf_export_overwrite
-read -r -p "Export OVF image files (recommended: ""${common_ovf_export_image_files}""): " common_ovf_export_image_files
+read -e -r -p "Export as an OVF artifact (recommended: ""${common_ovf_export_enabled}""): " common_ovf_export_enabled
+read -e -r -p "Overwrite an existing OVF artifact (recommended: ""${common_ovf_export_overwrite}""): " common_ovf_export_overwrite
+read -e -r -p "Export OVF image files (recommended: ""${common_ovf_export_image_files}""): " common_ovf_export_image_files
 echo -e '\n> Set the common boot and provisioning settings.'
 # Boot and Provisioning Settings
-read -r -p "Set the provisioning datasource (recommended: ""${common_data_source}""): " common_data_source
-read -r -p "Enter the IP address of the interface on this host: " common_http_ip
-read -r -p "Enter the starting HTTP port (recommended: ""${common_http_port_min}""): " common_http_port_min
-read -r -p "Enter the ending HTTP port (recommended: ""${common_http_port_max}""): " common_http_port_max
-read -r -p "Enter the IP wait timeout (recommended: ""${common_ip_wait_timeout}""): " common_ip_wait_timeout
-read -r -p "Enter the IP settle timeout (recommended: ""${common_ip_settle_timeout}""): " common_ip_settle_timeout
-read -r -p "Enter the virtual machine shutdown timeout (recommended: ""${common_shutdown_timeout}""): " common_shutdown_timeout
+read -e -r -p "Set the provisioning datasource (recommended: ""${common_data_source}""): " common_data_source
+read -e -r -p "Enter the IP address of the interface on this host: " common_http_ip
+read -e -r -p "Enter the starting HTTP port (recommended: ""${common_http_port_min}""): " common_http_port_min
+read -e -r -p "Enter the ending HTTP port (recommended: ""${common_http_port_max}""): " common_http_port_max
+read -e -r -p "Enter the IP wait timeout (recommended: ""${common_ip_wait_timeout}""): " common_ip_wait_timeout
+read -e -r -p "Enter the IP settle timeout (recommended: ""${common_ip_settle_timeout}""): " common_ip_settle_timeout
+read -e -r -p "Enter the virtual machine shutdown timeout (recommended: ""${common_shutdown_timeout}""): " common_shutdown_timeout
 
 # Proxy Credentials
 echo -e '\n> Set proxy credentials.'
-read -r -p "Use SOCKS Proxy? (y/n): " use_socks_proxy
+read -e -r -p "Use SOCKS Proxy? (y/n): " use_socks_proxy
 case $use_socks_proxy in
 [yY][eE][sS] | [yY])
 	echo '> Set the proxy credentials.'
-	read -r -p "Enter the FQDN/IP of the proxy: " communicator_proxy_host
-	read -r -p "Enter the port for the proxy: " communicator_proxy_port
-	read -r -p "Enter the username for the proxy: " communicator_proxy_username
-	read -r -s -p "Enter the password for the proxy: " communicator_proxy_password
+	read -e -r -p "Enter the FQDN/IP of the proxy: " communicator_proxy_host
+	read -e -r -p "Enter the port for the proxy: " communicator_proxy_port
+	read -e -r -p "Enter the username for the proxy: " communicator_proxy_username
+	read -e -r -s -p "Enter the password for the proxy: " communicator_proxy_password
 	echo
 	;;
 [nN][oO] | [nN]) ;;
@@ -170,35 +170,35 @@ esac
 
 # Default Account Credentials
 echo -e '\n> Set the default user account credentials.'
-read -r -p "Enter the username for the account: " build_username
-read -r -s -p "Enter the password for the account: " build_password
+read -e -r -p "Enter the username for the account: " build_username
+read -e -r -s -p "Enter the password for the account: " build_password
 echo # Needed for line break.
-read -r -s -p "Enter the SHA-512 encrypted password for the account: " build_password_encrypted
+read -e -r -s -p "Enter the SHA-512 encrypted password for the account: " build_password_encrypted
 echo # Needed for line break.
-read -r -s -p "Enter the key for the account: " build_key
+read -e -r -s -p "Enter the key for the account: " build_key
 echo # Needed for line break.
 
 # Ansible Credentials
 echo -e '\n> Set the Ansible credentials.'
-read -r -p "Enter the username for the account: " ansible_username
-read -r -s -p "Enter the key for the account: " ansible_key
+read -e -r -p "Enter the username for the account: " ansible_username
+read -e -r -s -p "Enter the key for the account: " ansible_key
 echo # Needed for line break.
 
 # Red Hat Subscription Manager Credentials
 echo -e '\n> Set the RedHat Subscription Manager credentials.'
-read -r -p "Enter the activation key: " rhsm_activation_key
-read -r -p "Enter the organization ID: " rhsm_organization
+read -e -r -p "Enter the activation key: " rhsm_activation_key
+read -e -r -p "Enter the organization ID: " rhsm_organization
 echo # Needed for line break.
 
 # SUSE Customer Center Credentials
 echo -e '\n> Set the SUSE Customer Center credentials.'
-read -r -p "Enter the email for the account: " scc_email
-read -r -s -p "Enter the code for the account: " scc_code
+read -e -r -p "Enter the email for the account: " scc_email
+read -e -r -s -p "Enter the code for the account: " scc_code
 echo # Needed for line break.
 
 # HCP Packer
 echo -e '\n> Set the HCP Packer registry.'
-read -r -p "Enable the HCP Packer registry: " common_hcp_packer_registry_enabled
+read -e -r -p "Enable the HCP Packer registry: " common_hcp_packer_registry_enabled
 echo # Needed for line break.
 
 # Packer Logging
@@ -312,7 +312,7 @@ echo '> Setting the HCP Packer...'
 export PKR_VAR_common_hcp_packer_registry_enabled="${common_hcp_packer_registry_enabled}"
 echo
 
-read -r -p "Display the environment variables? (y/n): " display_environmental_variables
+read -e -r -p "Display the environment variables? (y/n): " display_environmental_variables
 case $display_environmental_variables in
 [yY][eE][sS] | [yY])
 

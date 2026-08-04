@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import os
 import secrets
+import select
 import shutil
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -58,6 +60,48 @@ def test_zsh_sourcing_fails_fast_with_bash_workflow() -> None:
     assert "then run the build in that same Bash shell" in output
     assert "read: -p: no coprocess" not in output
     assert "Invalid input" not in output
+
+
+def test_first_prompt_supports_cursor_editing() -> None:
+    master_fd, slave_fd = os.openpty()
+    output = bytearray()
+    process = subprocess.Popen(
+        [str(SET_ENVVARS)],
+        cwd=ROOT,
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        start_new_session=True,
+    )
+    os.close(slave_fd)
+
+    def read_until(expected: bytes, timeout: float = 3) -> None:
+        deadline = time.monotonic() + timeout
+        while expected not in output:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            readable, _, _ = select.select([master_fd], [], [], remaining)
+            if not readable:
+                break
+            output.extend(os.read(master_fd, 4096))
+
+        assert expected in output, output.decode(errors="replace")
+
+    try:
+        read_until(b"Enable logging for Packer? (y/n): ")
+        os.write(master_fd, b"xn\x1b[D\x7f\n")
+        read_until(b"Enter the FQDN of your vCenter Server instance: ")
+        assert b"Invalid input" not in output
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=1)
+        os.close(master_fd)
 
 
 def test_diagnostics_redact_all_secret_values(tmp_path: Path) -> None:

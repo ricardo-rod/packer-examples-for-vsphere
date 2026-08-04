@@ -280,15 +280,17 @@ Use environment variables instead of providing sensitive credentials in clear-te
 
 An environment variable will always take precedence over a configuration file value.
 
-You can add the environmental variables using the `set-envvars.sh` script.
+The `set-envvars.sh` script must be sourced from Bash so its exported variables remain available to
+the build. Start Bash, source the script, and run the build in that same Bash session:
 
 ```shell
+bash
 . ./set-envvars.sh
+./build.sh
 ```
 
-???+ tip "Tip"
-
-    You must run the script as source or the shorthand "`.`".
+Running `bash set-envvars.sh` alone does not populate the calling shell because its exports disappear
+when that child Bash process exits. Do not source this Bash-only script from zsh or another shell.
 ---
 
 ???+ note "Content Library"

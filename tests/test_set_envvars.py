@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import os
 import secrets
+import shutil
 import stat
 import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SET_ENVVARS = ROOT / "set-envvars.sh"
@@ -29,6 +32,32 @@ class SecretCanary(str):
 def assert_secret_absent(stream: str, secret: str) -> None:
     if secret in stream:
         raise AssertionError("A secret value appeared in captured script output")
+
+
+def test_zsh_sourcing_fails_fast_with_bash_workflow() -> None:
+    zsh = shutil.which("zsh")
+    if zsh is None:
+        pytest.skip("zsh is not available")
+
+    environment = {
+        key: value for key, value in os.environ.items() if key != "BASH_VERSION"
+    }
+    result = subprocess.run(
+        [zsh, "-c", f'. "{SET_ENVVARS}"'],
+        cwd=ROOT,
+        env=environment,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=3,
+    )
+
+    output = result.stdout + result.stderr
+    assert result.returncode != 0
+    assert "must be sourced from Bash" in output
+    assert "then run the build in that same Bash shell" in output
+    assert "read: -p: no coprocess" not in output
+    assert "Invalid input" not in output
 
 
 def test_diagnostics_redact_all_secret_values(tmp_path: Path) -> None:

@@ -5,6 +5,14 @@
 
 # This script allows you to set the environment variables on the system for use by Packer instead of using cleartext.
 
+if [ -z "${BASH_VERSION:-}" ]; then
+    printf '%s\n' \
+        "This script must be sourced from Bash so its exported variables remain available." \
+        "Start Bash with 'bash', source the script with '. ./set-envvars.sh', then run the build in that same Bash shell." >&2
+    # shellcheck disable=SC2317 # exit is the fallback when return is invalid outside a sourced shell.
+    return 1 2>/dev/null || exit 1
+fi
+
 # Defaults
 
 vsphere_insecure_connection="false"

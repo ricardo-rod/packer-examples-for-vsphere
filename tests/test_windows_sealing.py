@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import secrets
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +33,33 @@ def test_windows_final_shutdown_disables_build_access_before_sysprep() -> None:
     assert "'/generalize', '/oobe', '/shutdown', '/quiet', '/mode:vm'" in script
     assert "Stop-Computer -Force" in script
     assert "finally" in script
+
+
+def test_windows_installation_credentials_and_setup_caches_are_scrubbed() -> None:
+    script = (ROLE / "templates/Seal-WindowsImage.ps1.j2").read_text()
+    canary = secrets.token_urlsafe(48)
+    assert canary not in script
+    for path in (
+        "C:\\Autounattend.xml",
+        "C:\\Unattend.xml",
+        "$env:SystemRoot\\Panther\\Unattend.xml",
+        "$env:SystemRoot\\Panther\\Unattend\\Unattend.xml",
+        "$env:SystemRoot\\Panther\\UnattendGC",
+        "$env:SystemRoot\\Panther\\setupact.log",
+        "$env:SystemRoot\\Panther\\setuperr.log",
+        "$env:SystemRoot\\System32\\Sysprep\\unattend.xml",
+    ):
+        assert path in script
+    assert "Remove-Item -LiteralPath $_ -Recurse -Force" in script
+    assert script.index("Remove-Item -LiteralPath") < script.index("Start-Process")
+    for value in (
+        "DefaultPassword",
+        "DefaultUserName",
+        "DefaultDomainName",
+        "AutoLogonSID",
+        "ForceAutoLogon",
+    ):
+        assert value in script
 
 
 def test_windows_attestation_contains_no_identity_or_secret() -> None:

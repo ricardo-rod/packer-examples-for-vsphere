@@ -191,6 +191,8 @@ The Linux command verifies at least one shutdown mechanism before changing crede
 credential mutation starts, every exit requests poweroff through available systemd and non-systemd
 fallbacks and records sealed or failed state. Software cannot mathematically guarantee physical
 poweroff, so disposable-clone validation and promotion evidence remain mandatory.
+Windows final sealing clears Winlogon autologon identity and password values and removes known
+Panther, UnattendGC, Sysprep, and temporary answer-file/setup-log locations before generalization.
 
 ### Promote a validated candidate
 

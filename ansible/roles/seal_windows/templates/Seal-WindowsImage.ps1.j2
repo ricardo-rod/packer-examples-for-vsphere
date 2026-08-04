@@ -10,9 +10,32 @@ try {
     Disable-LocalUser -InputObject $buildAccount
 
     $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
-    Remove-ItemProperty -Path $winlogon -Name DefaultPassword -ErrorAction SilentlyContinue
+    @(
+        'DefaultPassword',
+        'DefaultUserName',
+        'DefaultDomainName',
+        'AltDefaultUserName',
+        'AltDefaultDomainName',
+        'AutoLogonSID',
+        'ForceAutoLogon'
+    ) | ForEach-Object {
+        Remove-ItemProperty -Path $winlogon -Name $_ -ErrorAction SilentlyContinue
+    }
     Set-ItemProperty -Path $winlogon -Name AutoAdminLogon -Value '0'
     Set-ItemProperty -Path $winlogon -Name AutoLogonCount -Value 0
+
+    @(
+        'C:\Autounattend.xml',
+        'C:\Unattend.xml',
+        "$env:SystemRoot\Panther\Unattend.xml",
+        "$env:SystemRoot\Panther\Unattend\Unattend.xml",
+        "$env:SystemRoot\Panther\UnattendGC",
+        "$env:SystemRoot\Panther\setupact.log",
+        "$env:SystemRoot\Panther\setuperr.log",
+        "$env:SystemRoot\System32\Sysprep\unattend.xml"
+    ) | ForEach-Object {
+        Remove-Item -LiteralPath $_ -Recurse -Force -ErrorAction SilentlyContinue
+    }
 
     Get-ChildItem -Path $env:TEMP -Force -ErrorAction SilentlyContinue |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue

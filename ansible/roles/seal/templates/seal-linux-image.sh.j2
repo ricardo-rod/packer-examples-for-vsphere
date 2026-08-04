@@ -17,15 +17,38 @@ trap power_off EXIT HUP INT TERM
 
 [ "$(id -u)" -eq 0 ]
 command -v cloud-init >/dev/null 2>&1
+command -v chage >/dev/null 2>&1
+command -v getent >/dev/null 2>&1
+command -v gpasswd >/dev/null 2>&1
+command -v usermod >/dev/null 2>&1
 test -f /etc/cloud/cloud.cfg.d/90_dpkg.cfg
 grep -Eq '^datasource_list:.*VMware' /etc/cloud/cloud.cfg.d/90_dpkg.cfg
 
+nologin_shell=/bin/false
+for candidate in /usr/sbin/nologin /sbin/nologin; do
+    if test -x "$candidate"; then
+        nologin_shell=$candidate
+        break
+    fi
+done
+
 for account in {{ build_username | quote }} {{ ansible_username | quote }}; do
-    home=$(getent passwd "$account" | cut -d: -f6)
-    test -n "$home"
-    rm -f "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"
-    passwd --lock "$account" >/dev/null
-    chage --expiredate 1 "$account"
+    if passwd_entry=$(getent passwd "$account"); then
+        home=$(printf '%s\n' "$passwd_entry" | cut -d: -f6)
+        test -n "$home"
+        rm -f "$home/.ssh/authorized_keys" "$home/.ssh/authorized_keys2"
+        usermod -p '!' -s "$nologin_shell" "$account"
+        chage --expiredate 1 "$account"
+    fi
+
+    for privileged_group in sudo wheel; do
+        if group_entry=$(getent group "$privileged_group"); then
+            members=$(printf '%s\n' "$group_entry" | cut -d: -f4)
+            case ",$members," in
+                *",$account,"*) gpasswd -d "$account" "$privileged_group" >/dev/null ;;
+            esac
+        fi
+    done
     rm -f "/etc/sudoers.d/$account"
 done
 

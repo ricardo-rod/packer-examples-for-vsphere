@@ -182,6 +182,11 @@ later than the promotion timestamp:
 An in-guest sealing marker is diagnostic only and cannot replace this external disposable-clone
 record.
 
+Linux final sealing removes build and Ansible authorized keys and sudoers entries, removes both
+identities from `sudo` and `wheel` when present, replaces their password hashes with a locked marker,
+expires the accounts, and assigns a non-login shell. Missing accounts or groups are handled safely so
+re-running the sealing command does not restore access.
+
 ### Promote a validated candidate
 
 Promotion currently supports vSphere VM Templates in inventory, not Content Library items. Export

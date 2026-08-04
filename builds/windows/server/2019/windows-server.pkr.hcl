@@ -531,13 +531,14 @@ build {
     playbook_file          = "${path.cwd}/ansible/windows-playbook.yml"
     roles_path             = "${path.cwd}/ansible/roles"
     ansible_env_vars = [
-      "ANSIBLE_CONFIG=${path.cwd}/ansible/ansible.cfg"
+      "ANSIBLE_CONFIG=${path.cwd}/ansible/ansible.cfg",
+      "PACKER_ANSIBLE_PASSWORD=${var.build_password}"
     ]
     extra_arguments = [
       "--extra-vars", "use_proxy=false",
       "--extra-vars", "ansible_connection=winrm",
       "--extra-vars", "ansible_user=${var.build_username}",
-      "--extra-vars", "ansible_password='${var.build_password}'",
+      "--extra-vars", "ansible_password={{ lookup('env', 'PACKER_ANSIBLE_PASSWORD') }}",
       "--extra-vars", "ansible_port='${var.communicator_port}'",
       "--extra-vars", "build_username='${var.build_username}'",
     ]

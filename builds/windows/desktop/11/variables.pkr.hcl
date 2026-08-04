@@ -421,7 +421,7 @@ variable "vm_boot_command" {
 variable "vm_shutdown_command" {
   type        = string
   description = "Command(s) for guest operating system shutdown."
-  default     = "shutdown /s /t 10 /f /d p:4:1 /c \"Shutdown by Packer\""
+  default     = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\ProgramData\\ImageSealing\\Seal-WindowsImage.ps1"
 }
 
 variable "common_ip_wait_timeout" {

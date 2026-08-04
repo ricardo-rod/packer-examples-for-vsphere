@@ -7,6 +7,14 @@ ROOT = Path(__file__).resolve().parents[1]
 ROLE = ROOT / "ansible/roles/seal_windows"
 
 
+def windows_templates() -> list[Path]:
+    return [
+        template
+        for template in (ROOT / "builds/windows").glob("**/*.pkr.hcl")
+        if 'provisioner "ansible"' in template.read_text()
+    ]
+
+
 def test_windows_role_rejects_builtin_administrator_and_restricts_script() -> None:
     tasks = (ROLE / "tasks/main.yml").read_text()
     assert "build_username | lower != 'administrator'" in tasks
@@ -37,3 +45,24 @@ def test_windows_attestation_contains_no_identity_or_secret() -> None:
         "status",
     }
     assert not re.search(r"password|key|token|secret|username", record, re.I)
+
+
+def test_all_windows_templates_use_generalizing_final_shutdown() -> None:
+    templates = windows_templates()
+    assert len(templates) == 4
+    for template in templates:
+        source = template.read_text()
+        assert "shutdown_command  = var.vm_shutdown_command" in source
+        assert "PACKER_ANSIBLE_PASSWORD=${var.build_password}" in source
+        assert "ansible_password='${var.build_password}'" not in source
+        assert (
+            "ansible_password={{ lookup('env', 'PACKER_ANSIBLE_PASSWORD') }}" in source
+        )
+
+        variables = (template.parent / "variables.pkr.hcl").read_text()
+        assert "ImageSealing\\\\Seal-WindowsImage.ps1" in variables
+
+
+def test_windows_sealing_role_is_last() -> None:
+    playbook = (ROOT / "ansible/windows-playbook.yml").read_text()
+    assert playbook.rstrip().endswith("- seal_windows")

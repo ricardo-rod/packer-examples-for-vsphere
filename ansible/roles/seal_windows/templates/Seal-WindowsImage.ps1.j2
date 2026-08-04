@@ -1,0 +1,38 @@
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$sealingRoot = 'C:\ProgramData\ImageSealing'
+$attestation = Join-Path $sealingRoot 'attestation.json'
+$sysprep = Join-Path $env:SystemRoot 'System32\Sysprep\Sysprep.exe'
+
+try {
+    $buildAccount = Get-LocalUser -Name '{{ build_username }}'
+    Disable-LocalUser -InputObject $buildAccount
+
+    $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    Remove-ItemProperty -Path $winlogon -Name DefaultPassword -ErrorAction SilentlyContinue
+    Set-ItemProperty -Path $winlogon -Name AutoAdminLogon -Value '0'
+    Set-ItemProperty -Path $winlogon -Name AutoLogonCount -Value 0
+
+    Get-ChildItem -Path $env:TEMP -Force -ErrorAction SilentlyContinue |
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+    $record = [ordered]@{
+        bootstrap = 'vsphere-windows-customization'
+        credentials = 'disabled'
+        platform = 'windows'
+        schema_version = 1
+        status = 'generalization-started'
+    }
+    $record | ConvertTo-Json -Compress | Set-Content -Path $attestation -Encoding ascii
+
+    $process = Start-Process -FilePath $sysprep -ArgumentList @(
+        '/generalize', '/oobe', '/shutdown', '/quiet', '/mode:vm'
+    ) -PassThru -Wait
+    if ($process.ExitCode -ne 0) {
+        throw 'Windows generalization failed.'
+    }
+}
+finally {
+    Stop-Computer -Force
+}

@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLE = ROOT / "ansible/roles/seal_windows"
+
+
+def test_windows_role_rejects_builtin_administrator_and_restricts_script() -> None:
+    tasks = (ROLE / "tasks/main.yml").read_text()
+    assert "build_username | lower != 'administrator'" in tasks
+    assert "ansible.windows.win_acl_inheritance" in tasks
+    assert "ansible.windows.win_acl" in tasks
+    assert "NT AUTHORITY\\SYSTEM" in tasks
+    assert "BUILTIN\\Administrators" in tasks
+    assert "rights: ReadAndExecute" in tasks
+
+
+def test_windows_final_shutdown_disables_build_access_before_sysprep() -> None:
+    script = (ROLE / "templates/Seal-WindowsImage.ps1.j2").read_text()
+    assert script.index("Disable-LocalUser") < script.index("Start-Process")
+    assert "DefaultPassword" in script
+    assert "'/generalize', '/oobe', '/shutdown', '/quiet', '/mode:vm'" in script
+    assert "Stop-Computer -Force" in script
+    assert "finally" in script
+
+
+def test_windows_attestation_contains_no_identity_or_secret() -> None:
+    script = (ROLE / "templates/Seal-WindowsImage.ps1.j2").read_text()
+    record = script.split("$record = [ordered]@{", 1)[1].split("\n    }", 1)[0]
+    assert set(re.findall(r"^\s*([a-z_]+)\s*=", record, re.M)) == {
+        "bootstrap",
+        "credentials",
+        "platform",
+        "schema_version",
+        "status",
+    }
+    assert not re.search(r"password|key|token|secret|username", record, re.I)

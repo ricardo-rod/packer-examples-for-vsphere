@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+set -E
+IFS=$'\n\t'
+
+if ! command -v uv >/dev/null 2>&1; then
+    printf '%s\n' \
+        'packer profile failed: uv is required; refusing unpinned Python dependencies' \
+        >&2
+    exit 127
+fi
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
+uv run --script "${SCRIPT_DIR}/lib/packer_profile_configurator.py" "$@" &
+uv_pid=$!
+
+# shellcheck disable=SC2329 # Invoked indirectly by the signal traps below.
+forward_signal() {
+    local signal_name="$1"
+    kill "-${signal_name}" "${uv_pid}" 2>/dev/null || true
+    wait "${uv_pid}" 2>/dev/null || true
+    exit 130
+}
+
+trap 'forward_signal INT' INT
+trap 'forward_signal TERM' TERM
+trap 'forward_signal HUP' HUP
+
+if wait "${uv_pid}"; then
+    status=0
+else
+    status=$?
+fi
+trap - INT TERM HUP
+exit "${status}"

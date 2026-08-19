@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import subprocess
@@ -15,6 +17,11 @@ STATE_ENV = {
     "PACKER_MANIFESTS_DIR",
     "PACKER_LOG",
     "PACKER_LOG_PATH",
+    "PACKER_LOG_TIMESTAMP",
+    "PACKER_LOG_SECRET_FILTER",
+    "PACKER_PLUGIN_PATH",
+    "PACKER_DEBUG",
+    "PACKER_AZURE_DEBUG_LOG",
     "PACKER_CACHE_DIR",
     "PACKER_BUILD_TIMESTAMP",
     "PACKER_CONFIG_DIR",
@@ -59,14 +66,12 @@ def values(payload: dict[str, object]) -> dict[str, str]:
     return {field: item["value"] for field, item in paths.items()}
 
 
-def state_arguments(root: Path) -> list[str]:
-    return [
+def state_arguments(root: Path, *, logs: bool = True) -> list[str]:
+    arguments = [
         "--artifacts",
         str(root / "data/artifacts"),
         "--manifests",
         str(root / "data/manifests"),
-        "--logs",
-        str(root / "data/logs/packer.log"),
         "--cache",
         str(root / "data/cache"),
         "--runtime",
@@ -74,6 +79,48 @@ def state_arguments(root: Path) -> list[str]:
         "--configuration",
         str(root / "config"),
     ]
+    if logs:
+        arguments[4:4] = ["--logs", str(root / "data/logs/packer.log")]
+    else:
+        arguments.append("--no-logs")
+    return arguments
+
+
+def load_state():
+    loader = importlib.machinery.SourceFileLoader("packer_state_tests", str(STATE))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def create_plugin_tree(root: Path, name: str = "vsphere") -> tuple[Path, Path]:
+    leaf = root / "github.com/vmware" / name
+    leaf.mkdir(parents=True)
+    for directory in (root, root / "github.com", root / "github.com/vmware", leaf):
+        directory.chmod(0o755)
+    binary = leaf / f"packer-plugin-{name}_v2.2.0_x5.0_linux_amd64"
+    binary.write_bytes(b"verified plugin fixture")
+    binary.chmod(0o755)
+    checksum = binary.with_name(binary.name + "_SHA256SUM")
+    checksum.write_bytes(b"0" * 64)
+    checksum.chmod(0o644)
+    return binary, checksum
+
+
+def plugin_metadata(root: Path) -> dict[str, tuple[int, int, int, int, int]]:
+    return {
+        str(path.relative_to(root)): (
+            info.st_ino,
+            info.st_uid,
+            info.st_mode,
+            info.st_nlink,
+            info.st_size,
+        )
+        for path in (root, *root.rglob("*"))
+        if (info := path.lstat())
+    }
 
 
 def test_defaults_are_checkout_independent_and_ambient_is_isolated(
@@ -98,6 +145,18 @@ def test_defaults_are_checkout_independent_and_ambient_is_isolated(
         }
     )
     assert "AMBIENT_CANARY" not in json.dumps(first)
+    assert first["result"]["logging"] == {"enabled": True}
+    assert first["result"]["environment"]["PACKER_LOG"] == "1"
+    assert (
+        first["result"]["environment"]["PACKER_LOG_PATH"]
+        == "/srv/iac/packer/data/logs/packer.log"
+    )
+    assert first["result"]["plugins"] == {
+        "ready": True,
+        "source": "disabled",
+        "value": None,
+    }
+    assert "PACKER_PLUGIN_PATH" not in first["result"]["environment"]
 
 
 def test_precedence_is_explicit_environment_project_default(tmp_path: Path):
@@ -171,6 +230,198 @@ def test_every_parser_error_has_the_json_envelope(arguments: tuple[str, ...]):
     assert "secret-canary" not in json.dumps(payload)
 
 
+@pytest.mark.parametrize("command", ["resolve", "evaluate"])
+def test_logs_and_no_logs_are_mutually_exclusive(command: str, tmp_path: Path):
+    status, payload = invoke(
+        command,
+        "--logs",
+        str(tmp_path / "secret-canary.log"),
+        "--no-logs",
+    )
+    assert status == 2
+    assert payload["error"] == {
+        "category": "parse",
+        "code": "invalid_cli",
+        "details": {},
+        "message": "invalid command line",
+    }
+    assert "secret-canary" not in json.dumps(payload)
+
+
+def test_no_logs_ignores_ambient_logging_and_never_touches_log_paths(tmp_path: Path):
+    root = tmp_path / "state"
+    ambient_log = tmp_path / "ambient-logs/secret.log"
+    environment = isolated_env(
+        PACKER_LOG="TRACE",
+        PACKER_LOG_PATH=str(ambient_log),
+        PACKER_LOG_TIMESTAMP="1",
+        PACKER_LOG_SECRET_FILTER="0",
+        PACKER_DEBUG="1",
+        PACKER_AZURE_DEBUG_LOG="1",
+    )
+    status, payload = invoke(
+        "evaluate",
+        "--provision",
+        *state_arguments(root, logs=False),
+        env=environment,
+    )
+    assert status == 0
+    assert payload["result"]["logging"] == {"enabled": False}
+    assert payload["result"]["paths"]["logs"] == {
+        "source": "disabled",
+        "value": None,
+    }
+    assert str(ambient_log) not in json.dumps(payload)
+    assert all(
+        not key.startswith("PACKER_LOG")
+        and key != "PACKER_DEBUG"
+        and not key.startswith("PACKER_DEBUG_")
+        and not (key.startswith("PACKER_") and key.endswith("_DEBUG_LOG"))
+        for key in payload["result"]["environment"]
+    )
+    assert not (root / "data/logs").exists()
+    assert not ambient_log.parent.exists()
+    assert set(payload["result"]["readiness"]["checks"]) == {
+        "artifacts",
+        "cache",
+        "configuration",
+        "manifests",
+        "runtime",
+    }
+
+
+def test_home_plural_plugins_are_explicit_ready_and_never_provisioned(
+    tmp_path: Path,
+):
+    plugins = tmp_path / "home/ricardo/.config/packer/plugins"
+    create_plugin_tree(plugins)
+    before = plugin_metadata(plugins)
+    state_root = tmp_path / "state"
+
+    status, payload = invoke(
+        "evaluate",
+        "--provision",
+        *state_arguments(state_root, logs=False),
+        "--plugins",
+        str(plugins),
+        env=isolated_env(PACKER_PLUGIN_PATH="/ambient/injection"),
+    )
+
+    assert status == 0
+    assert payload["result"]["plugins"] == {
+        "ready": True,
+        "source": "explicit",
+        "value": str(plugins),
+    }
+    assert payload["result"]["environment"]["PACKER_PLUGIN_PATH"] == str(plugins)
+    assert "plugins" not in payload["result"]["paths"]
+    assert payload["result"]["paths"]["configuration"]["value"] == str(
+        state_root / "config"
+    )
+    assert plugin_metadata(plugins) == before
+
+
+def test_missing_singular_home_plugin_path_is_rejected(tmp_path: Path):
+    plural = tmp_path / "home/ricardo/.config/packer/plugins"
+    create_plugin_tree(plural)
+
+    status, payload = invoke("resolve", "--plugins", str(plural.with_name("plugin")))
+
+    assert status == 2
+    assert payload["error"]["code"] == "plugins_not_ready"
+    assert payload["error"]["details"] == {
+        "field": "plugins",
+        "ready": False,
+        "reason": "missing",
+    }
+    assert str(plural) not in json.dumps(payload)
+
+
+@pytest.mark.parametrize(
+    "unsafe_kind",
+    [
+        "root-symlink",
+        "component-symlink",
+        "binary-symlink",
+        "writable-root",
+        "writable-directory",
+        "writable-binary",
+        "executable-checksum",
+        "binary-hardlink",
+        "checksum-hardlink",
+        "special-file",
+    ],
+)
+def test_unsafe_plugin_trees_are_rejected(tmp_path: Path, unsafe_kind: str):
+    real_plugins = tmp_path / "real/plugins"
+    binary, checksum = create_plugin_tree(real_plugins)
+    plugins = real_plugins
+    if unsafe_kind == "root-symlink":
+        plugins = tmp_path / "linked-plugins"
+        plugins.symlink_to(real_plugins, target_is_directory=True)
+    elif unsafe_kind == "component-symlink":
+        namespace = real_plugins / "github.com/vmware"
+        moved = real_plugins / "github.com/real-vmware"
+        namespace.rename(moved)
+        namespace.symlink_to(moved, target_is_directory=True)
+    elif unsafe_kind == "binary-symlink":
+        binary.unlink()
+        binary.symlink_to(checksum)
+    elif unsafe_kind == "writable-root":
+        plugins.chmod(0o775)
+    elif unsafe_kind == "writable-directory":
+        binary.parent.chmod(0o775)
+    elif unsafe_kind == "writable-binary":
+        binary.chmod(0o775)
+    elif unsafe_kind == "executable-checksum":
+        checksum.chmod(0o755)
+    elif unsafe_kind == "binary-hardlink":
+        os.link(binary, binary.with_name("hardlink"))
+    elif unsafe_kind == "checksum-hardlink":
+        os.link(checksum, checksum.with_name("hardlink"))
+    else:
+        binary.unlink()
+        os.mkfifo(binary, mode=0o755)
+
+    status, payload = invoke("resolve", "--plugins", str(plugins))
+
+    assert status == 2
+    assert payload["error"]["code"] == "plugins_not_ready"
+    assert payload["error"]["details"]["ready"] is False
+
+
+def test_foreign_owned_plugin_tree_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    plugins = tmp_path / "plugins"
+    create_plugin_tree(plugins)
+    state = load_state()
+    current_uid = os.getuid()
+    monkeypatch.setattr(state.os, "getuid", lambda: current_uid + 1)
+
+    with pytest.raises(state.CliError) as failure:
+        state.validate_plugin_tree(str(plugins))
+
+    assert failure.value.code == "plugins_not_ready"
+    assert failure.value.details["reason"] == "unsafe_directory"
+
+
+def test_unbounded_plugin_tree_is_rejected_before_descending(tmp_path: Path):
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    plugins.chmod(0o755)
+    state = load_state()
+    for index in range(state.MAX_PLUGIN_TREE_ENTRIES + 1):
+        directory = plugins / f"host-{index}.example"
+        directory.mkdir()
+        directory.chmod(0o755)
+
+    status, payload = invoke("resolve", "--plugins", str(plugins))
+
+    assert status == 2
+    assert payload["error"]["details"]["reason"] == "tree_limit"
+
+
 def test_evaluate_provisions_parents_then_probes_writability(tmp_path: Path):
     root = tmp_path / "state"
     arguments = state_arguments(root)
@@ -190,6 +441,49 @@ def test_evaluate_provisions_parents_then_probes_writability(tmp_path: Path):
             root / "config",
         )
     )
+
+
+def test_no_logs_state_failure_excludes_logs_and_fails_before_packer(tmp_path: Path):
+    blocked = tmp_path / "blocked"
+    blocked.write_text("not a directory")
+    log_parent = tmp_path / "untouched-logs"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    marker = tmp_path / "packer-called"
+    fake_packer = bin_dir / "packer"
+    fake_packer.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os,pathlib\n"
+        "pathlib.Path(os.environ['PACKER_TEST_MARKER']).touch()\n"
+    )
+    fake_packer.chmod(0o755)
+    state_args = state_arguments(tmp_path / "state", logs=False)
+    state_args[state_args.index(str(tmp_path / "state/data/artifacts"))] = str(
+        blocked / "artifacts"
+    )
+    result = subprocess.run(
+        [
+            str(RUN),
+            *state_args,
+            "--",
+            "build",
+        ],
+        env=isolated_env(
+            PATH=f"{bin_dir}:{os.environ['PATH']}",
+            PACKER_TEST_MARKER=str(marker),
+            PACKER_LOG_PATH=str(log_parent / "packer.log"),
+        ),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    payload = json.loads(result.stderr)
+    assert payload["error"]["code"] == "provision_failed"
+    assert payload["error"]["details"]["role"] == "artifacts"
+    assert result.stdout == ""
+    assert not marker.exists()
+    assert not log_parent.exists()
 
 
 def test_wrapper_fails_before_packer_and_exports_effective_paths(tmp_path: Path):

@@ -73,7 +73,6 @@ locals {
       vm_guest_os_language     = var.vm_guest_os_language
       vm_guest_os_keyboard     = var.vm_guest_os_keyboard
       vm_guest_os_timezone     = var.vm_guest_os_timezone
-      vm_guest_os_cloudinit    = var.vm_guest_os_cloudinit
       network = templatefile("${abspath(path.root)}/data/network.pkrtpl.hcl", {
         device  = var.vm_network_device
         ip      = var.vm_ip_address
@@ -238,7 +237,8 @@ build {
     roles_path             = "${path.cwd}/ansible/roles"
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${path.cwd}/ansible/ansible.cfg",
-      "PACKER_RHSM_ACTIVATION_KEY=${var.rhsm_activation_key}"
+      "PACKER_RHSM_ACTIVATION_KEY=${var.rhsm_activation_key}",
+      "PACKER_RHSM_ORGANIZATION=${var.rhsm_organization}"
     ]
     extra_arguments = [
       "--extra-vars", "display_skipped_hosts=false",
@@ -247,8 +247,6 @@ build {
       "--extra-vars", "ansible_username=${var.ansible_username}",
       "--extra-vars", "ansible_key='${var.ansible_key}'",
       "--extra-vars", "enable_cloudinit=true",
-      "--extra-vars", "rhsm_activation_key={{ lookup('env', 'PACKER_RHSM_ACTIVATION_KEY') }}",
-      "--extra-vars", "rhsm_organization=${var.rhsm_organization}",
     ]
   }
 

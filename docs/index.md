@@ -48,6 +48,10 @@ This project supports the following guest operating systems:
 | :fontawesome-brands-suse: SUSE Linux Enterprise @span      | 15      | :octicons-check-circle-16:{.green} | :octicons-check-circle-16:{.green} | :octicons-x-circle-16:{.red}       | :octicons-x-circle-16:{.red}       |
 ::end-spantable::
 
+All Linux golden templates require cloud-init 21.3 or newer, the VMware datasource, and
+open-vm-tools. Debian 11 is build-blocked because the configured signed repositories do not provide
+that cloud-init version floor; no unsigned or unverified package fallback is used.
+
 ## :fontawesome-brands-windows: Microsoft Windows
 
 ::spantable::
@@ -58,6 +62,9 @@ This project supports the following guest operating systems:
 |                                                             | 2019 @span    | Standard, Enterprise     | Core, Desktop |
 | :fontawesome-brands-windows: Microsoft Windows @span        | 11 @span      | Professional, Enterprise | -             |
 ::end-spantable::
+
+Windows templates use VMware Tools guest customization and Sysprep. They do not install or require
+Cloudbase-Init.
 
 [//]: Links
 [packer]: https://www.packer.io

@@ -16,6 +16,12 @@ The tests are written in [Bats](https://bats-core.readthedocs.io/en/stable/).
   - `brew install bats-core` on macOS
 - Run `bats test` on each directory
 
+### Environment questionnaire harness
+
+Run `tests/run-set-envvars-harness` from the repository root to exercise the complete
+`set-envvars.sh` questionnaire with generated in-memory test data. The harness does not contact
+Packer or vSphere and reports only whether all expected variable names were exported.
+
 ## Folder Structure
 
 - `templates/`: Template files

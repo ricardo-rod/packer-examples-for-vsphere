@@ -31,12 +31,6 @@ menu:
           var_files:
             - "network.pkrvars.hcl"
             - "linux-storage.pkrvars.hcl"
-      - entry: "Debian 11"
-        build:
-          path: "builds/linux/debian/11/"
-          var_files:
-            - "network.pkrvars.hcl"
-            - "linux-storage.pkrvars.hcl"
       - entry: "Ubuntu Server 24.04 LTS"
         build:
           path: "builds/linux/ubuntu/24-04-lts/"
@@ -66,13 +60,6 @@ menu:
       - entry: "Red Hat Enterprise Linux 8"
         build:
           path: "builds/linux/rhel/8/"
-          var_files:
-            - "network.pkrvars.hcl"
-            - "linux-storage.pkrvars.hcl"
-            - "rhsm.pkrvars.hcl"
-      - entry: "Red Hat Enterprise Linux 7"
-        build:
-          path: "builds/linux/rhel/7/"
           var_files:
             - "network.pkrvars.hcl"
             - "linux-storage.pkrvars.hcl"

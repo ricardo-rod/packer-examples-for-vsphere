@@ -17,6 +17,7 @@
         "minimal",
         "linux",
         "initramfs",
+        "open-vm-tools",
         "sudo",
         "vim",
 %{ for package in additional_packages ~}

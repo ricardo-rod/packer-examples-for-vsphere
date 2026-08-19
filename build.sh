@@ -700,6 +700,11 @@ select_build() {
         INPUT_PATH="$script_path"/builds/$(echo "$os" | tr '[:upper:]' '[:lower:]')/$(echo "$dist_name" | tr '[:upper:]' '[:lower:]')/$version/
     fi
 
+    if [[ "$os" == "Linux" && "$dist" == "Debian" && "$version" == "11" ]]; then
+        printf '\n\033[0;31m✘ Error:\033[0m Debian 11 builds are blocked because the configured signed repositories do not provide cloud-init >= 21.3.\n'
+        exit 1
+    fi
+
     if [ ! -d "$INPUT_PATH" ]; then
         printf '\n\033[0;31m✘ Error:\033[0m The build directory does not exist: \033[0;34m%s\033[0m.\n' "$INPUT_PATH"
 

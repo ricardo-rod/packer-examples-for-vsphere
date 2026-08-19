@@ -1,0 +1,45 @@
+schema_version: 2
+
+# Copy this file outside the repository, set mode 0600, and replace placeholders.
+vsphere_endpoint: "vcenter.example.invalid"
+vsphere_insecure_connection: false
+vsphere_datacenter: "replace-datacenter"
+vsphere_cluster: "replace-cluster"
+vsphere_host: ""
+vsphere_datastore: "replace-vm-datastore"
+vsphere_network: "replace-network"
+vsphere_folder: "replace-template-folder"
+vsphere_resource_pool: ""
+vsphere_set_host_for_datastore_uploads: false
+validation_lock_vm: "/Datacenter-IT-Despacho/vm/Infrastructure/packer-validation-lock-v3"
+
+common_vm_version: 21
+common_tools_upgrade_policy: true
+common_remove_cdrom: true
+common_template_conversion: true
+common_content_library_enabled: false
+common_content_library: ""
+common_content_library_ovf: true
+common_content_library_destroy: true
+common_content_library_skip_export: false
+common_ovf_export_enabled: false
+common_ovf_export_overwrite: true
+common_ovf_export_image_files: true
+common_iso_content_library_enabled: false
+common_iso_content_library: ""
+common_iso_datastore: "replace-iso-datastore"
+common_data_source: "http"
+common_http_ip: ""
+common_http_port_min: 8000
+common_http_port_max: 8099
+common_ip_wait_timeout: "20m"
+common_ip_settle_timeout: "5s"
+common_shutdown_timeout: "15m"
+common_hcp_packer_registry_enabled: false
+
+build_username: "packer"
+build_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g example.invalid"
+ansible_username: "ansible"
+ansible_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g example.invalid"
+communicator_proxy_host: ""
+communicator_proxy_port: null

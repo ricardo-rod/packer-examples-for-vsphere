@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
 import secrets
+import signal
+import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -15,6 +18,51 @@ from pathlib import Path
 STATE = Path(__file__).with_name("packer-state")
 RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 TIMESTAMP_PATTERN = re.compile(r"\d{8}T\d{6}Z")
+UNSUPPORTED_RELATIVE_PATH = Path("builds/linux/debian/11")
+PATH_VALUE_OPTIONS = {"-output-file", "-var-file"}
+NON_PATH_VALUE_OPTIONS = {
+    "-color",
+    "-config-type",
+    "-except",
+    "-on-error",
+    "-only",
+    "-parallel-builds",
+    "-validate",
+    "-var",
+    "-write",
+}
+MAX_PATH_LENGTH = 16_384
+MAX_PATH_COMPONENTS = 1_024
+OPENSSL = "/usr/bin/openssl"
+MAX_BUILD_PASSWORD = 1024
+SHA512_CRYPT_PATTERN = re.compile(r"\$6\$([A-Za-z0-9./]{1,16})\$[A-Za-z0-9./]{86}")
+CRYPT_SALT_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789./"
+
+
+class BoundaryError(Exception):
+    """A safe pre-execution path policy failure."""
+
+
+class CredentialError(Exception):
+    """A safe build-credential validation failure."""
+
+
+def is_packer_debug_log_variable(name: str) -> bool:
+    return (
+        name in {"PACKER_LOG", "PACKER_DEBUG"}
+        or name.startswith(("PACKER_LOG_", "PACKER_DEBUG_"))
+        or (name.startswith("PACKER_") and name.endswith("_DEBUG_LOG"))
+    )
+
+
+def remove_packer_debug_log_variables(environment: dict[str, str]) -> None:
+    for name in tuple(environment):
+        if is_packer_debug_log_variable(name):
+            environment.pop(name)
+
+
+def remove_ambient_plugin_path(environment: dict[str, str]) -> None:
+    environment.pop("PACKER_PLUGIN_PATH", None)
 
 
 def build_timestamp() -> str:
@@ -28,6 +76,202 @@ def build_timestamp() -> str:
     except ValueError:
         raise ValueError from None
     return value
+
+
+def canonical_directory(path: Path) -> Path:
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise BoundaryError from None
+    if not resolved.is_dir():
+        raise BoundaryError
+    return resolved
+
+
+def unsupported_directory(repository: Path) -> Path | None:
+    candidate = repository / UNSUPPORTED_RELATIVE_PATH
+    try:
+        candidate.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise BoundaryError from None
+    return canonical_directory(candidate)
+
+
+def canonical_candidate(base: Path, value: str) -> Path:
+    if (
+        not value
+        or "\x00" in value
+        or len(value) > MAX_PATH_LENGTH
+        or len(Path(value).parts) > MAX_PATH_COMPONENTS
+    ):
+        raise BoundaryError
+    candidate = Path(value)
+    if not candidate.is_absolute():
+        candidate = base / candidate
+    try:
+        resolved = candidate.resolve(strict=False)
+    except (OSError, RuntimeError):
+        raise BoundaryError from None
+    current = Path(resolved.anchor)
+    relative_parts = resolved.parts[1:]
+    for index, component in enumerate(relative_parts):
+        current /= component
+        try:
+            mode = current.lstat().st_mode
+        except FileNotFoundError:
+            break
+        except OSError:
+            raise BoundaryError from None
+        if stat.S_ISLNK(mode):
+            raise BoundaryError
+        if index < len(relative_parts) - 1 and not stat.S_ISDIR(mode):
+            raise BoundaryError
+    return resolved
+
+
+def is_within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def reject_chdir(packer_args: list[str]) -> None:
+    for argument in packer_args:
+        if argument == "-chdir" or argument.startswith("-chdir="):
+            raise BoundaryError
+        if argument == "--chdir" or argument.startswith("--chdir="):
+            raise BoundaryError
+
+
+def path_option_paths(packer_args: list[str], base: Path) -> list[Path]:
+    paths = []
+    index = 0
+    while index < len(packer_args):
+        argument = packer_args[index]
+        option, separator, value = argument.partition("=")
+        if separator and option in PATH_VALUE_OPTIONS:
+            paths.append(canonical_candidate(base, value))
+            index += 1
+            continue
+        if argument in PATH_VALUE_OPTIONS:
+            index += 1
+            if index >= len(packer_args):
+                raise BoundaryError
+            value = packer_args[index]
+            if not value or value.startswith("-"):
+                raise BoundaryError
+            paths.append(canonical_candidate(base, value))
+        index += 1
+    return paths
+
+
+def relevant_paths(packer_args: list[str], base: Path) -> list[Path]:
+    paths = []
+    command_seen = False
+    options_ended = False
+    index = 0
+    while index < len(packer_args):
+        argument = packer_args[index]
+        if not command_seen:
+            if not argument.startswith("-"):
+                command_seen = True
+            index += 1
+            continue
+        if not options_ended and argument == "--":
+            options_ended = True
+            index += 1
+            continue
+        if not options_ended and argument.startswith("-"):
+            option, separator, value = argument.partition("=")
+            if separator:
+                if option in PATH_VALUE_OPTIONS:
+                    paths.append(canonical_candidate(base, value))
+                index += 1
+                continue
+            if option in PATH_VALUE_OPTIONS | NON_PATH_VALUE_OPTIONS:
+                index += 1
+                if index >= len(packer_args):
+                    if option in PATH_VALUE_OPTIONS:
+                        raise BoundaryError
+                    continue
+                if option in PATH_VALUE_OPTIONS:
+                    value = packer_args[index]
+                    if not value or value.startswith("-"):
+                        raise BoundaryError
+                    paths.append(canonical_candidate(base, value))
+                index += 1
+                continue
+            index += 1
+            continue
+        paths.append(canonical_candidate(base, argument))
+        index += 1
+    return paths
+
+
+def enforce_path_boundary(packer_args: list[str], cwd: Path | None = None) -> None:
+    current = canonical_directory(Path.cwd() if cwd is None else cwd)
+    repository = canonical_directory(Path(__file__).resolve().parents[1])
+    reject_chdir(packer_args)
+    candidates = path_option_paths(packer_args, current)
+    candidates.extend(relevant_paths(packer_args, current))
+    unsupported = unsupported_directory(repository)
+    if unsupported is None:
+        return
+    if is_within(current, unsupported):
+        raise BoundaryError
+    if any(is_within(path, unsupported) for path in candidates):
+        raise BoundaryError
+
+
+def crypt_password(password: str, salt: str) -> str:
+    try:
+        result = subprocess.run(
+            [OPENSSL, "passwd", "-6", "-stdin", "-salt", salt],
+            input=password.encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
+        raise CredentialError from None
+    try:
+        encrypted = result.stdout.decode("ascii").rstrip("\n")
+    except UnicodeDecodeError:
+        raise CredentialError from None
+    if result.returncode != 0 or SHA512_CRYPT_PATTERN.fullmatch(encrypted) is None:
+        raise CredentialError
+    return encrypted
+
+
+def build_credentials(environment: dict[str, str]) -> tuple[str, str]:
+    password = environment.get("PKR_VAR_build_password")
+    encrypted = environment.get("PKR_VAR_build_password_encrypted")
+    if (password is None) != (encrypted is None):
+        raise CredentialError
+    if password is None:
+        password = secrets.token_urlsafe(48)
+        salt = "".join(secrets.choice(CRYPT_SALT_ALPHABET) for _ in range(16))
+        encrypted = crypt_password(password, salt)
+        return password, encrypted
+    if (
+        not password
+        or len(password.encode()) > MAX_BUILD_PASSWORD
+        or any(
+            ord(character) < 0x20 or ord(character) == 0x7F for character in password
+        )
+        or len(encrypted) > 128
+    ):
+        raise CredentialError
+    match = SHA512_CRYPT_PATTERN.fullmatch(encrypted)
+    if match is None or not hmac.compare_digest(
+        crypt_password(password, match.group(1)), encrypted
+    ):
+        raise CredentialError
+    return password, encrypted
 
 
 def main() -> int:
@@ -44,6 +288,14 @@ def main() -> int:
     if not packer_args:
         print("packer arguments are required", file=sys.stderr)
         return 2
+    try:
+        enforce_path_boundary(packer_args)
+    except BoundaryError:
+        print(
+            "Packer operation rejected by repository path policy",
+            file=sys.stderr,
+        )
+        return 2
     run_id = os.environ.get("PACKER_RUN_ID")
     if run_id is None:
         run_id = secrets.token_hex(16)
@@ -59,8 +311,18 @@ def main() -> int:
         )
         return 2
 
+    no_logs = "--no-logs" in state_args
+    plugins_requested = any(
+        argument == "--plugins" or argument.startswith("--plugins=")
+        for argument in state_args
+    )
+    state_environment = os.environ.copy()
+    remove_ambient_plugin_path(state_environment)
+    if no_logs:
+        remove_packer_debug_log_variables(state_environment)
     readiness = subprocess.run(
         [str(STATE), "evaluate", "--provision", *state_args],
+        env=state_environment,
         text=True,
         capture_output=True,
         check=False,
@@ -77,6 +339,9 @@ def main() -> int:
         return readiness.returncode or 1
 
     environment = os.environ.copy()
+    remove_ambient_plugin_path(environment)
+    if no_logs:
+        remove_packer_debug_log_variables(environment)
     environment.update(payload["result"]["environment"])
     environment.update(
         PACKER_BUILD_TIMESTAMP=timestamp,
@@ -84,13 +349,52 @@ def main() -> int:
         PKR_VAR_packer_build_timestamp=timestamp,
         PKR_VAR_packer_run_id=run_id,
     )
+    plugins = payload["result"].get("plugins")
+    plugin_path = None
+    if plugins_requested:
+        if (
+            not isinstance(plugins, dict)
+            or set(plugins) != {"value", "source", "ready"}
+            or not isinstance(plugins.get("value"), str)
+            or plugins.get("source") != "explicit"
+            or plugins.get("ready") is not True
+            or environment.get("PACKER_PLUGIN_PATH") != plugins["value"]
+        ):
+            print("packer-state returned an invalid response", file=sys.stderr)
+            return 1
+        plugin_path = plugins["value"]
+    else:
+        remove_ambient_plugin_path(environment)
     try:
-        return subprocess.run(
+        password, encrypted = build_credentials(environment)
+    except CredentialError:
+        print("build password credentials are invalid or unavailable", file=sys.stderr)
+        return 1
+    environment["PKR_VAR_build_password"] = password
+    environment["PKR_VAR_build_password_encrypted"] = encrypted
+    if no_logs:
+        remove_packer_debug_log_variables(environment)
+    remove_ambient_plugin_path(environment)
+    if plugin_path is not None:
+        environment["PACKER_PLUGIN_PATH"] = plugin_path
+    try:
+        returncode = subprocess.run(
             ["packer", *packer_args], env=environment, check=False
         ).returncode
+        if returncode < 0:
+            signal_number = -returncode
+            signal.signal(signal_number, signal.SIG_DFL)
+            os.kill(os.getpid(), signal_number)
+            return 128 + signal_number
+        return returncode
     except FileNotFoundError:
         print("packer executable was not found", file=sys.stderr)
         return 127
+    finally:
+        password = ""
+        encrypted = ""
+        environment.pop("PKR_VAR_build_password", None)
+        environment.pop("PKR_VAR_build_password_encrypted", None)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+set -E
+set +x
+IFS=$'\n\t'
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly ROOT
+readonly DEFAULT_SET_ENVVARS="${ROOT}/set-envvars.sh"
+readonly PASS_MARKER="__SET_ENVVARS_HARNESS_PASS__"
+
+readonly -a EXPECTED_EXPORTS=(
+    PACKER_LOG
+    PACKER_LOG_PATH
+    PKR_VAR_vsphere_endpoint
+    PKR_VAR_vsphere_username
+    PKR_VAR_vsphere_password
+    PKR_VAR_vsphere_insecure_connection
+    PKR_VAR_vsphere_datacenter
+    PKR_VAR_vsphere_cluster
+    PKR_VAR_vsphere_host
+    PKR_VAR_vsphere_datastore
+    PKR_VAR_vsphere_network
+    PKR_VAR_vsphere_folder
+    PKR_VAR_vsphere_resource_pool
+    PKR_VAR_vsphere_set_host_for_datastore_uploads
+    PKR_VAR_common_content_library_name
+    PKR_VAR_common_iso_datastore
+    PKR_VAR_common_vm_version
+    PKR_VAR_common_tools_upgrade_policy
+    PKR_VAR_common_remove_cdrom
+    PKR_VAR_common_template_conversion
+    PKR_VAR_common_content_library_ovf
+    PKR_VAR_common_content_library_destroy
+    PKR_VAR_common_content_library_skip_export
+    PKR_VAR_common_ovf_export_enabled
+    PKR_VAR_common_ovf_export_overwrite
+    PKR_VAR_common_ovf_export_image_files
+    PKR_VAR_common_data_source
+    PKR_VAR_common_http_ip
+    PKR_VAR_common_http_port_min
+    PKR_VAR_common_http_port_max
+    PKR_VAR_common_ip_wait_timeout
+    PKR_VAR_common_ip_settle_timeout
+    PKR_VAR_common_shutdown_timeout
+    PKR_VAR_communicator_proxy_host
+    PKR_VAR_communicator_proxy_port
+    PKR_VAR_communicator_proxy_username
+    PKR_VAR_communicator_proxy_password
+    PKR_VAR_build_username
+    PKR_VAR_build_password
+    PKR_VAR_build_password_encrypted
+    PKR_VAR_build_key
+    PKR_VAR_ansible_username
+    PKR_VAR_ansible_key
+    PKR_VAR_rhsm_activation_key
+    PKR_VAR_rhsm_organization
+    PKR_VAR_scc_email
+    PKR_VAR_scc_code
+    PKR_VAR_common_hcp_packer_registry_enabled
+)
+
+main() {
+    if (($# > 1)); then
+        printf '%s\n' "FAIL: invalid harness invocation." >&2
+        return 2
+    fi
+
+    local source_script="${1:-${DEFAULT_SET_ENVVARS}}"
+    if [[ ! -r "${source_script}" ]]; then
+        printf '%s\n' "FAIL: questionnaire script is not readable." >&2
+        return 2
+    fi
+
+    local canary
+    canary="set-envvars-canary-$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+
+    local -a answers=(
+        "y"
+        "y"
+        "/tmp"
+        "vcenter.example.test"
+        "packer@example.test"
+        "${canary}"
+        "n"
+        "datacenter"
+        "cluster"
+        "esxi.example.test"
+        "datastore"
+        "network"
+        "folder"
+        "resource-pool"
+        "false"
+        "content-library"
+        "iso-datastore"
+        "19"
+        "true"
+        "true"
+        "false"
+        "true"
+        "true"
+        "false"
+        "false"
+        "true"
+        "true"
+        "http"
+        "127.0.0.1"
+        "8000"
+        "8099"
+        "20m"
+        "5s"
+        "15m"
+        "y"
+        "proxy.example.test"
+        "1080"
+        "proxy-user"
+        "${canary}"
+        "build-user"
+        "${canary}"
+        "${canary}"
+        "${canary}"
+        "ansible"
+        "${canary}"
+        "${canary}"
+        "${canary}"
+        "subscriber@example.test"
+        "${canary}"
+        "false"
+        "y"
+    )
+
+    local captured_output
+    local child_status
+    set +e
+    captured_output=$(
+        printf '%s\n' "${answers[@]}" |
+            bash -c '
+                set +x
+                source_script=$1
+                pass_marker=$2
+                shift 2
+
+                if ! . "${source_script}"; then
+                    exit 70
+                fi
+
+                for variable in "$@"; do
+                    [[ -v ${variable} ]] || exit 71
+                    [[ ${!variable@a} == *x* ]] || exit 72
+                    [[ -n ${!variable} ]] || exit 73
+                done
+
+                secret_reference=${PKR_VAR_vsphere_password}
+                for variable in \
+                    PKR_VAR_communicator_proxy_password \
+                    PKR_VAR_build_password \
+                    PKR_VAR_build_password_encrypted \
+                    PKR_VAR_build_key \
+                    PKR_VAR_ansible_key \
+                    PKR_VAR_rhsm_activation_key \
+                    PKR_VAR_rhsm_organization \
+                    PKR_VAR_scc_code; do
+                    [[ ${!variable} == "${secret_reference}" ]] || exit 74
+                done
+
+                printf "%s %d\n" "${pass_marker}" "$#"
+            ' bash "${source_script}" "${PASS_MARKER}" "${EXPECTED_EXPORTS[@]}" 2>&1
+    )
+    child_status=$?
+    set -e
+
+    if [[ ${captured_output} == *"${canary}"* ]]; then
+        unset -v canary answers captured_output
+        printf '%s\n' "FAIL: canary disclosure detected." >&2
+        return 1
+    fi
+
+    local expected_result="${PASS_MARKER} ${#EXPECTED_EXPORTS[@]}"
+    local final_line="${captured_output##*$'\n'}"
+    unset -v canary answers captured_output
+
+    if ((child_status != 0)) || [[ ${final_line} != "${expected_result}" ]]; then
+        printf '%s\n' "FAIL: expected environment export verification failed." >&2
+        return 1
+    fi
+
+    printf 'PASS: verified %d exported variable names.\n' "${#EXPECTED_EXPORTS[@]}"
+}
+
+main "$@"

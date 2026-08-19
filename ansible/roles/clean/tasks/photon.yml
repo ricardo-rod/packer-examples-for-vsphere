@@ -24,6 +24,7 @@
       - /tmp
       - /var/tmp
     file_type: any
+    hidden: true
   register: find_tmp_directories
 
 # Tasks to clean the /tmp directories.

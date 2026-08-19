@@ -9,8 +9,7 @@
 */
 
 // Installation Operating System Metadata
-vm_inst_os_key_standard   = "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
-vm_inst_os_key_datacenter = "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+// Product keys are injected from Infisical and must not be assigned here.
 
 // Virtual Machine Guest Operating System Setting
 vm_guest_os_type = "windows2019srv_64Guest"
@@ -21,4 +20,4 @@ vm_firmware = "efi-secure"
 // Removable Media Settings
 iso_datastore_path       = "iso/windows/windows-server/2019/amd64"
 iso_content_library_item = "windows-server-2019-evaluation"
-iso_file                  = "windows-server-2019-evaluation.iso"
+iso_file                 = "windows-server-2019-evaluation.iso"

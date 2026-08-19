@@ -400,7 +400,7 @@ case $display_environmental_variables in
 	# RedHat Subscription Manager Credentials
 	echo -e '\nRedHat Subscription Manager Credentials'
 	echo - PKR_VAR_rhsm_activation_key: "[REDACTED]"
-	echo - PKR_VAR_rhsm_organization: "$PKR_VAR_rhsm_organization"
+	echo - PKR_VAR_rhsm_organization: "[REDACTED]"
 
 	# SUSE Customer Center Credentials
 	echo -e '\nSUSE Customer Center Credentials'

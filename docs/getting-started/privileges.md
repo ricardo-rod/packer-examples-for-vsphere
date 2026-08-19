@@ -51,6 +51,15 @@ following privileges:
 |                                | Snapshot Management > Create snapshot                     | `VirtualMachine.State.CreateSnapshot`              |
 ::end-spantable::
 
+## Validation And Promotion Scope
+
+Use a separate least-privilege role for validation and promotion where possible. Grant
+`VirtualMachine.Config.AdvancedConfig` only on the dedicated authority VM configured by
+`validation_lock_vm`. The candidate needs property read, clone, and `Global.SetCustomField` access for
+the persistent `packer.validation.evidence.v3` marker. Candidate annotation or ExtraConfig lock rights
+are not required by the v3 architecture; do not grant them unless another documented workflow needs
+them. Clone power, reconfiguration, and deletion privileges remain scoped to the validation folder.
+
 Once the custom vSphere role is created, assign **Global Permissions** in vSphere for the service
 account that will be used for the HashiCorp Packer to VMware vSphere integration in the next step.
 Global permissions are required for the content library.

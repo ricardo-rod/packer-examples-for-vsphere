@@ -191,6 +191,7 @@ def isolated_build(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
 
     for relative in (
         "linux/ubuntu/24-04-lts",
+        "linux/debian/11",
         "linux/rhel/9",
         "linux/photon/5",
         "linux/sles/15",
@@ -218,6 +219,31 @@ def captured_build_argv(argv_log: Path) -> list[str]:
     assert len(calls) == 2
     assert calls[0][0:2] == ["--", "init"]
     return calls[1]
+
+
+def test_debian_11_is_rejected_before_packer_init(
+    isolated_build: tuple[Path, Path, dict[str, str]],
+) -> None:
+    build, argv_log, environment = isolated_build
+    checkout = build.parent
+
+    result = invoke(
+        "--os",
+        "Linux",
+        "--dist",
+        "Debian",
+        "--version",
+        "11",
+        "--auto-continue",
+        build=build,
+        cwd=checkout,
+        env=environment,
+    )
+
+    assert result.returncode == 1
+    assert "Debian 11 builds are blocked" in result.stdout
+    assert "cloud-init >= 21.3" in result.stdout
+    assert not argv_log.exists()
 
 
 @pytest.mark.parametrize(

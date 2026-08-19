@@ -1,0 +1,110 @@
+schema_version: 1
+images:
+  linux-almalinux-10:
+    iso_datastore_path: "iso/linux/almalinux-os/10/amd64"
+    iso_content_library_item: "AlmaLinux-10.1-x86_64-dvd"
+    iso_file: "AlmaLinux-10.1-x86_64-dvd.iso"
+  linux-almalinux-8:
+    iso_datastore_path: "iso/linux/almalinux-os/8/amd64"
+    iso_content_library_item: "AlmaLinux-8.10-x86_64-dvd"
+    iso_file: "AlmaLinux-8.10-x86_64-dvd.iso"
+  linux-almalinux-9:
+    iso_datastore_path: "iso/linux/almalinux-os/9/amd64"
+    iso_content_library_item: "AlmaLinux-9.7-x86_64-dvd"
+    iso_file: "AlmaLinux-9.7-x86_64-dvd.iso"
+  linux-centos-10:
+    iso_datastore_path: "iso/linux/centos-stream/10/amd64"
+    iso_content_library_item: "CentOS-Stream-10-latest-x86_64-dvd1"
+    iso_file: "CentOS-Stream-10-latest-x86_64-dvd1.iso"
+  linux-centos-9:
+    iso_datastore_path: "iso/linux/centos-stream/9/amd64"
+    iso_content_library_item: "CentOS-Stream-9-latest-x86_64-dvd1"
+    iso_file: "CentOS-Stream-9-latest-x86_64-dvd1.iso"
+  linux-debian-11:
+    iso_datastore_path: "iso/linux/debian/11/amd64"
+    iso_content_library_item: "debian-11.11.0-amd64-netinst"
+    iso_file: "debian-11.11.0-amd64-netinst.iso"
+  linux-debian-12:
+    iso_datastore_path: "iso/linux/debian/12/amd64"
+    iso_content_library_item: "debian-12.13.0-amd64-netinst"
+    iso_file: "debian-12.13.0-amd64-netinst.iso"
+  linux-debian-13:
+    iso_datastore_path: "iso/linux/debian/13/amd64"
+    iso_content_library_item: "debian-13.3.0-amd64-netinst"
+    iso_file: "debian-13.3.0-amd64-netinst.iso"
+  linux-fedora-43:
+    iso_datastore_path: "iso/linux/fedora-server/43/amd64"
+    iso_content_library_item: "Fedora-Server-dvd-x86_64-43-1.6"
+    iso_file: "Fedora-Server-dvd-x86_64-43-1.6.iso"
+  linux-oracle-10:
+    iso_datastore_path: "iso/linux/oracle-linux/10/amd64"
+    iso_content_library_item: "OracleLinux-R10-U1-x86_64-dvd"
+    iso_file: "OracleLinux-R10-U1-x86_64-dvd.iso"
+  linux-oracle-8:
+    iso_datastore_path: "iso/linux/oracle-linux/8/amd64"
+    iso_content_library_item: "OracleLinux-R8-U10-x86_64-dvd"
+    iso_file: "OracleLinux-R8-U10-x86_64-dvd.iso"
+  linux-oracle-9:
+    iso_datastore_path: "iso/linux/oracle-linux/9/amd64"
+    iso_content_library_item: "OracleLinux-R9-U7-x86_64-dvd"
+    iso_file: "OracleLinux-R9-U7-x86_64-dvd.iso"
+  linux-photon-4:
+    iso_datastore_path: "iso/linux/vmware-photon-os/4/amd64"
+    iso_content_library_item: "photon-4.0-c001795b8"
+    iso_file: "photon-4.0-c001795b8.iso"
+  linux-photon-5:
+    iso_datastore_path: "iso/linux/vmware-photon-os/5/amd64"
+    iso_content_library_item: "photon-5.0-dde71ec57.x86_64"
+    iso_file: "photon-5.0-dde71ec57.x86_64.iso"
+  linux-rhel-10:
+    iso_datastore_path: "iso/linux/red-hat-enterprise-linux"
+    iso_content_library_item: "rhel-10.2-x86_64-dvd"
+    iso_file: "rhel-10.2-x86_64-dvd.iso"
+  linux-rhel-8:
+    iso_datastore_path: "iso/linux/red-hat-enterprise-linux/8/amd64"
+    iso_content_library_item: "rhel-8.10-x86_64-dvd"
+    iso_file: "rhel-8.10-x86_64-dvd.iso"
+  linux-rhel-9:
+    iso_datastore_path: "iso/linux/red-hat-enterprise-linux/9/amd64"
+    iso_content_library_item: "rhel-9.7-x86_64-dvd"
+    iso_file: "rhel-9.7-x86_64-dvd.iso"
+  linux-rocky-10:
+    iso_datastore_path: "iso/linux/rocky-linux/10/amd64"
+    iso_content_library_item: "Rocky-10.1-x86_64-dvd1"
+    iso_file: "Rocky-10.1-x86_64-dvd1.iso"
+  linux-rocky-8:
+    iso_datastore_path: "iso/linux/rocky-linux/8/amd64"
+    iso_content_library_item: "Rocky-8.10-x86_64-dvd1"
+    iso_file: "Rocky-8.10-x86_64-dvd1.iso"
+  linux-rocky-9:
+    iso_datastore_path: "iso/linux/rocky-linux/9/amd64"
+    iso_content_library_item: "Rocky-9.7-x86_64-dvd"
+    iso_file: "Rocky-9.7-x86_64-dvd.iso"
+  linux-sles-15:
+    iso_datastore_path: "iso/linux/sles/15/amd64"
+    iso_content_library_item: "SLE-15-SP6-Full-x86_64-GM-Media1"
+    iso_file: "SLE-15-SP6-Full-x86_64-GM-Media1.iso"
+  linux-ubuntu-22-04-lts:
+    iso_datastore_path: "iso/linux/ubuntu-server/22-04-lts/amd64"
+    iso_content_library_item: "ubuntu-22.04.5-live-server-amd64"
+    iso_file: "ubuntu-22.04.5-live-server-amd64.iso"
+  linux-ubuntu-24-04-lts:
+    iso_datastore_path: "iso/linux/ubuntu-server/24-04-lts/amd64"
+    iso_content_library_item: "ubuntu-24.04.3-live-server-amd64"
+    iso_file: "ubuntu-24.04.3-live-server-amd64.iso"
+  windows-desktop-11:
+    iso_datastore_path: "iso/windows/windows-desktop/11/amd64"
+    iso_content_library_item: "windows-11-evaluation"
+    iso_file: "windows-11-evaluation.iso"
+  windows-server-2019:
+    iso_datastore_path: "iso/windows/windows-server/2019/amd64"
+    iso_content_library_item: "windows-server-2019-evaluation"
+    iso_file: "windows-server-2019-evaluation.iso"
+  windows-server-2022:
+    iso_datastore_path: "iso/windows/windows-server/2022/amd64"
+    iso_content_library_item: "windows-server-2022-evaluation"
+    iso_file: "windows-server-2022-evaluation.iso"
+  windows-server-2025:
+    iso_datastore_path: "iso/windows/windows-server/2025/amd64"
+    iso_content_library_item: "windows-server-2025-evaluation"
+    iso_file: "windows-server-2025-evaluation.iso"

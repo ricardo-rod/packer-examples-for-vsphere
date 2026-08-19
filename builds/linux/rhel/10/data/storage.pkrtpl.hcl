@@ -8,11 +8,12 @@ zerombr
 ### By default, no partitions are removed.
 ### --all	Erases all partitions from the system
 ### --initlabel Initializes a disk (or disks) by creating a default disk label for all disks in their respective architecture.
-clearpart --all --initlabel
+clearpart --all --initlabel --drives=${device}
 
 ### Modify partition sizes for the virtual machine hardware.
 ### Create primary system partitions.
 %{ for partition in partitions ~}
+%{ if swap || partition.format.fstype != "swap" ~}
 part
 %{~ if partition.volume_group != "" ~}
  pv.${partition.volume_group}
@@ -38,8 +39,10 @@ part
  --size=${partition.size}
 %{~ else ~}
  --size=100 --grow
-%{ endif ~}
+%{~ endif ~}
+ --ondisk=${device}
 
+%{ endif ~}
 %{ endfor ~}
 ### Create a logical volume management (LVM) group.
 %{ for index, volume_group in lvm ~}
@@ -48,6 +51,7 @@ volgroup ${volume_group.name} pv.${volume_group.name}
 ### Modify logical volume sizes for the virtual machine hardware.
 ### Create logical volumes.
 %{ for partition in volume_group.partitions ~}
+%{ if swap || partition.format.fstype != "swap" ~}
 logvol
 %{~ if partition.format.fstype == "swap" ~}
  swap
@@ -69,5 +73,6 @@ logvol
  --size=100 --grow
 %{ endif ~}
 
+%{ endif ~}
 %{ endfor ~}
 %{ endfor ~}

@@ -13,8 +13,8 @@
     - name: Registering with Red Hat Subscription Manager.
       community.general.redhat_subscription:
         state: present
-        activationkey: "{{ rhsm_activation_key }}"
-        org_id: "{{ rhsm_organization }}"
+        activationkey: "{{ lookup('ansible.builtin.env', 'PACKER_RHSM_ACTIVATION_KEY') }}"
+        org_id: "{{ lookup('ansible.builtin.env', 'PACKER_RHSM_ORGANIZATION') }}"
         force_register: true
       no_log: true
 

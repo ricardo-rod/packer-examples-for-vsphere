@@ -59,10 +59,11 @@ locals {
     content_library = "${var.common_iso_content_library}/${var.iso_content_library_item}/${var.iso_file}",
     datastore       = "[${var.common_iso_datastore}] ${var.iso_datastore_path}/${var.iso_file}"
   }
-  manifest_date   = formatdate("YYYY-MM-DD hh:mm:ss", timestamp())
-  manifest_path   = "${var.packer_manifests_dir}/"
-  manifest_output = "${local.manifest_path}${local.manifest_date}-${var.packer_run_id}.json"
-  ovf_export_path = "${var.packer_artifacts_dir}/${local.vm_name}"
+  manifest_date       = formatdate("YYYY-MM-DD hh:mm:ss", timestamp())
+  manifest_path       = "${var.packer_manifests_dir}/"
+  manifest_output     = "${local.manifest_path}${local.manifest_date}-${var.packer_run_id}.json"
+  ovf_export_path     = "${var.packer_artifacts_dir}/${local.vm_name}"
+  additional_packages = join("\n", sort(distinct(var.additional_packages)))
   data_source_content = {
     "/ks.cfg" = templatefile("${abspath(path.root)}/data/ks.pkrtpl.hcl", {
       build_username           = var.build_username
@@ -73,7 +74,6 @@ locals {
       vm_guest_os_language     = var.vm_guest_os_language
       vm_guest_os_keyboard     = var.vm_guest_os_keyboard
       vm_guest_os_timezone     = var.vm_guest_os_timezone
-      vm_guest_os_cloudinit    = var.vm_guest_os_cloudinit
       network = templatefile("${abspath(path.root)}/data/network.pkrtpl.hcl", {
         device  = var.vm_network_device
         ip      = var.vm_ip_address
@@ -87,12 +87,12 @@ locals {
         partitions = var.vm_disk_partitions
         lvm        = var.vm_disk_lvm
       })
-      additional_packages = join(" ", var.additional_packages)
+      additional_packages = local.additional_packages
     })
   }
-  http_ks_command = "inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ks.cfg"
+  http_ks_command = "ip=dhcp rd.neednet=1 inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ks.cfg"
   http_ks_command_with_ip = format(
-    "inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ks.cfg ip=%s::%s:%s:hostname:%s:none",
+    "ip=%s::%s:%s:hostname:%s:none rd.neednet=1 inst.ks=http://{{ .HTTPIP }}:{{ .HTTPPort }}/ks.cfg",
     var.vm_ip_address != null ? var.vm_ip_address : "",
     var.vm_ip_gateway != null ? var.vm_ip_gateway : "",
     var.vm_ip_netmask != null ? var.vm_ip_netmask : "",
@@ -105,9 +105,10 @@ locals {
     ) : (
     var.common_data_source == "disk" ? "inst.ks=cdrom:/ks.cfg" : ""
   )
-  vm_name            = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-candidate-${var.packer_build_timestamp}-${var.packer_run_id}"
-  bucket_name        = replace("${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}", ".", "")
-  bucket_description = "${var.vm_guest_os_family} ${var.vm_guest_os_name} ${var.vm_guest_os_version}"
+  boot_command_append = " text ${local.data_source_command}"
+  vm_name             = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-candidate-${var.packer_build_timestamp}-${var.packer_run_id}"
+  bucket_name         = replace("${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}", ".", "")
+  bucket_description  = "${var.vm_guest_os_family} ${var.vm_guest_os_name} ${var.vm_guest_os_version}"
 }
 
 //  BLOCK: source
@@ -173,11 +174,11 @@ source "vsphere-iso" "linux-rhel" {
     "e",
     // This sends two "down arrow" keys, followed by the "end" key, and then waits. This is used to navigate to a specific line in the boot menu option's configuration.
     "<down><down><end><wait>",
-    // This types the string "text" followed by the value of the 'data_source_command' local variable.
+    // This appends a delimiter, text mode, and the configured kickstart data source to the kernel line.
     // This is used to modify the boot menu option's configuration to boot in text mode and specify the kickstart data source configured in the common variables.
-    "text ${local.data_source_command}",
-    // This sends the "enter" key, waits, turns on the left control key, sends the "x" key, and then turns off the left control key. This is used to save the changes and exit the boot menu option's configuration, and then continue the boot process.
-    "<enter><wait><leftCtrlOn>x<leftCtrlOff>"
+    local.boot_command_append,
+    // This waits, then sends Ctrl-X to launch the edited GRUB entry.
+    "<wait><leftCtrlOn>x<leftCtrlOff>"
   ]
   ip_wait_timeout   = var.common_ip_wait_timeout
   ip_settle_timeout = var.common_ip_settle_timeout
@@ -238,7 +239,8 @@ build {
     ansible_env_vars = [
       "ANSIBLE_CONFIG=${path.cwd}/ansible/ansible.cfg",
       "ANSIBLE_PYTHON_INTERPRETER=/usr/libexec/platform-python",
-      "PACKER_RHSM_ACTIVATION_KEY=${var.rhsm_activation_key}"
+      "PACKER_RHSM_ACTIVATION_KEY=${var.rhsm_activation_key}",
+      "PACKER_RHSM_ORGANIZATION=${var.rhsm_organization}"
     ]
     extra_arguments = [
       "--extra-vars", "display_skipped_hosts=false",
@@ -247,8 +249,6 @@ build {
       "--extra-vars", "ansible_username=${var.ansible_username}",
       "--extra-vars", "ansible_key='${var.ansible_key}'",
       "--extra-vars", "enable_cloudinit=true",
-      "--extra-vars", "rhsm_activation_key={{ lookup('env', 'PACKER_RHSM_ACTIVATION_KEY') }}",
-      "--extra-vars", "rhsm_organization=${var.rhsm_organization}",
     ]
   }
 

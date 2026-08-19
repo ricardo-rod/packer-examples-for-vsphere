@@ -1,0 +1,250 @@
+#!/bin/bash -p
+{ set +x; } 2>/dev/null
+PATH='/usr/bin:/bin'
+readonly PATH
+export PATH
+INPUTRC='/dev/null'
+readonly INPUTRC
+export INPUTRC
+set -Eeuo pipefail
+set -E
+set +o history
+unset HISTFILE
+IFS=$'\n\t'
+umask 077
+export LC_ALL=C
+
+readonly DESTINATION_RELATIVE_PATH='.config/packer/rhel.env'
+readonly CURRENT_UID=$EUID
+
+temp_file=''
+organization=''
+activation_key=''
+confirmation=''
+
+cleanup() {
+  local status=$?
+
+  trap - EXIT HUP INT TERM
+  set +e
+  organization=''
+  activation_key=''
+  confirmation=''
+  if [[ -n ${temp_file:-} ]]; then
+    rm -f -- "$temp_file"
+  fi
+  unset organization activation_key confirmation temp_file
+  exit "$status"
+}
+
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+
+die() {
+  printf 'Error: %s\n' "$1" >&2
+  exit "${2:-1}"
+}
+
+usage() {
+  printf 'Usage: %s\n' "${0##*/}" >&2
+}
+
+require_commands() {
+  local command_name
+
+  for command_name in id stat mkdir chmod mktemp mv rm; do
+    command -v "$command_name" >/dev/null 2>&1 \
+      || die "required command is unavailable: $command_name"
+  done
+}
+
+validate_directory() {
+  local path=$1
+  local metadata file_type owner mode link_count device inode
+
+  metadata=$(stat --printf='%F|%u|%a|%h|%d|%i' -- "$path") \
+    || die "directory is missing or inaccessible: $path"
+  IFS='|' read -r file_type owner mode link_count device inode <<<"$metadata"
+
+  [[ $file_type == 'directory' ]] || die "path is not a real directory: $path"
+  [[ $owner == "$CURRENT_UID" ]] || die "directory is not owned by the current user: $path"
+  [[ $mode =~ ^[0-7]{3,4}$ ]] || die "directory mode is invalid: $path"
+  (( (8#$mode & 8#022) == 0 )) || die "directory is group- or other-writable: $path"
+  [[ $link_count =~ ^[1-9][0-9]*$ ]] || die "directory link count is invalid: $path"
+
+  printf -v "$2" '%s' "${device}:${inode}"
+}
+
+validate_file() {
+  local path=$1
+  local require_secure_mode=${3:-true}
+  local metadata file_type owner mode link_count device inode
+
+  metadata=$(stat --printf='%F|%u|%a|%h|%d|%i' -- "$path") \
+    || die "destination is missing or inaccessible: $path"
+  IFS='|' read -r file_type owner mode link_count device inode <<<"$metadata"
+
+  [[ $file_type == regular*file ]] || die "destination is not a regular file: $path"
+  [[ $owner == "$CURRENT_UID" ]] || die "destination is not owned by the current user: $path"
+  [[ $link_count == '1' ]] || die "destination must have exactly one link: $path"
+  if [[ $require_secure_mode == true ]]; then
+    [[ $mode == '600' ]] || die "destination mode must be 0600: $path"
+  fi
+
+  printf -v "$2" '%s' "${device}:${inode}"
+}
+
+ensure_directory() {
+  local parent=$1
+  local child=$2
+  local parent_identity child_identity
+
+  validate_directory "$parent" parent_identity
+  if [[ ! -e $child && ! -L $child ]]; then
+    mkdir -- "$child" || die "could not create directory: $child"
+  fi
+  validate_directory "$parent" child_identity
+  [[ $child_identity == "$parent_identity" ]] \
+    || die "parent directory changed during validation: $parent"
+  validate_directory "$child" child_identity
+  printf -v "$3" '%s' "$child_identity"
+}
+
+configure_readline() {
+  local binding
+  local -a bindings=(
+    '"\e[A": previous-history'
+    '"\e[B": next-history'
+    '"\e[C": forward-char'
+    '"\e[D": backward-char'
+    '"\e[3~": delete-char'
+    '"\C-?": backward-delete-char'
+  )
+
+  set -o emacs || die 'GNU Readline editing mode is unavailable'
+  for binding in "${bindings[@]}"; do
+    bind -m emacs-standard "$binding" >/dev/null 2>&1 \
+      || die 'GNU Readline key bindings are unavailable'
+  done
+}
+
+read_line() {
+  local prompt=$1
+  local destination_name=$2
+  local hidden=${3:-false}
+  local value=''
+
+  if [[ $hidden == true ]]; then
+    if ! IFS= read -e -r -s -u "$TTY_FD" -p "$prompt" value 2>&"$TTY_FD"; then
+      printf '\n' >&"$TTY_FD"
+      die 'GNU Readline input failed on the controlling terminal'
+    fi
+    printf '\n' >&"$TTY_FD"
+  elif ! IFS= read -e -r -u "$TTY_FD" -p "$prompt" value 2>&"$TTY_FD"; then
+    die 'GNU Readline input failed on the controlling terminal'
+  fi
+
+  [[ $value != *$'\r'* && $value != *$'\n'* ]] \
+    || die 'input must be a single-line value'
+  printf -v "$destination_name" '%s' "$value"
+  value=''
+  unset value
+}
+
+main() {
+  local home physical_home config_dir destination_dir destination
+  local home_identity config_identity directory_identity destination_identity=''
+  local destination_existed=false temp_identity current_identity
+
+  if (( $# != 0 )); then
+    usage
+    die 'arguments are not accepted' 2
+  fi
+  require_commands
+
+  home=${HOME:-}
+  [[ $home == /* && $home != '/' && $home != *$'\n'* && $home != *$'\r'* ]] \
+    || die 'HOME must be a sane absolute path' 2
+  [[ $home != *'//' && $home != *'/./'* && $home != *'/../'* \
+    && $home != *'/.' && $home != *'/..' && $home != */ ]] \
+    || die 'HOME must be a canonical absolute path' 2
+
+  validate_directory "$home" home_identity
+  physical_home=$(cd -P -- "$home" && pwd -P) \
+    || die 'HOME is inaccessible' 2
+  [[ $physical_home == "$home" ]] || die 'HOME must not contain symlink components' 2
+
+  config_dir="$home/.config"
+  destination_dir="$config_dir/packer"
+  destination="$home/$DESTINATION_RELATIVE_PATH"
+
+  ensure_directory "$home" "$config_dir" config_identity
+  ensure_directory "$config_dir" "$destination_dir" directory_identity
+  chmod 700 -- "$destination_dir" || die "could not secure directory: $destination_dir"
+  validate_directory "$destination_dir" current_identity
+  [[ $current_identity == "$directory_identity" ]] \
+    || die "destination directory changed while securing it: $destination_dir"
+  [[ $(stat --printf='%a' -- "$destination_dir") == '700' ]] \
+    || die "destination directory mode must be 0700: $destination_dir"
+
+  if [[ -e $destination || -L $destination ]]; then
+    destination_existed=true
+    validate_file "$destination" destination_identity false
+  fi
+
+  exec {TTY_FD}<>/dev/tty || die 'a controlling terminal is required'
+  [[ -t $TTY_FD ]] || die 'GNU Readline requires a controlling terminal'
+  configure_readline
+
+  if [[ $destination_existed == true ]]; then
+    read_line "${destination} exists. Type yes to replace it [no]: " confirmation
+    [[ $confirmation == 'yes' ]] || die 'existing destination was not replaced'
+    confirmation=''
+  fi
+
+  read_line 'RHSM organization: ' organization
+  [[ -n $organization ]] || die 'organization must not be empty'
+
+  temp_file=$(mktemp -- "$destination_dir/.rhel.env.tmp.XXXXXXXXXX") \
+    || die 'could not create the temporary file'
+  validate_file "$temp_file" temp_identity
+  chmod 600 -- "$temp_file" || die 'could not secure the temporary file'
+  validate_file "$temp_file" current_identity
+  [[ $current_identity == "$temp_identity" ]] \
+    || die 'temporary file changed while being secured'
+
+  read_line 'RHSM activation key: ' activation_key true
+  [[ -n $activation_key ]] || die 'activation key must not be empty'
+
+  printf 'PKR_VAR_rhsm_activation_key=%s\nPKR_VAR_rhsm_organization=%s\n' \
+    "$activation_key" "$organization" >"$temp_file" \
+    || die 'could not write the temporary file'
+
+  organization=''
+  activation_key=''
+  unset organization activation_key
+
+  validate_directory "$home" current_identity
+  [[ $current_identity == "$home_identity" ]] || die 'HOME changed before publication'
+  validate_directory "$config_dir" current_identity
+  [[ $current_identity == "$config_identity" ]] || die 'configuration directory changed before publication'
+  validate_directory "$destination_dir" current_identity
+  [[ $current_identity == "$directory_identity" ]] || die 'destination directory changed before publication'
+  validate_file "$temp_file" current_identity
+  [[ $current_identity == "$temp_identity" ]] || die 'temporary file changed before publication'
+
+  if [[ $destination_existed == true ]]; then
+    [[ -e $destination && ! -L $destination ]] || die 'destination changed before replacement'
+    validate_file "$destination" current_identity false
+    [[ $current_identity == "$destination_identity" ]] || die 'destination changed before replacement'
+  elif [[ -e $destination || -L $destination ]]; then
+    die 'destination appeared before publication'
+  fi
+
+  mv -fT -- "$temp_file" "$destination" || die 'could not publish the destination file'
+  temp_file=''
+  validate_file "$destination" current_identity
+  printf 'Created %s with mode 0600.\n' "$destination" >&2
+}
+
+main "$@"

@@ -13,6 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SET_ENVVARS = ROOT / "set-envvars.sh"
+SET_ENVVARS_HARNESS = ROOT / "tests/run-set-envvars-harness"
 
 REDACTED_VARIABLES = (
     "PKR_VAR_vsphere_password",
@@ -22,6 +23,7 @@ REDACTED_VARIABLES = (
     "PKR_VAR_build_key",
     "PKR_VAR_ansible_key",
     "PKR_VAR_rhsm_activation_key",
+    "PKR_VAR_rhsm_organization",
     "PKR_VAR_scc_code",
 )
 
@@ -104,6 +106,48 @@ def test_first_prompt_supports_cursor_editing() -> None:
         os.close(master_fd)
 
 
+def test_direct_harness_verifies_all_exports_without_emitting_values() -> None:
+    result = subprocess.run(
+        [SET_ENVVARS_HARNESS],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=5,
+    )
+
+    assert result.returncode == 0
+    assert result.stdout == "PASS: verified 48 exported variable names.\n"
+    assert result.stderr == ""
+
+
+def test_direct_harness_fails_when_expected_export_is_absent(
+    tmp_path: Path,
+) -> None:
+    source = SET_ENVVARS.read_text()
+    source_without_export = source.replace(
+        'export PKR_VAR_vsphere_endpoint="${vsphere_endpoint}"',
+        'PKR_VAR_vsphere_endpoint="${vsphere_endpoint}"',
+        1,
+    )
+    assert source_without_export != source
+
+    questionnaire = tmp_path / "set-envvars.sh"
+    questionnaire.write_text(source_without_export)
+    result = subprocess.run(
+        [SET_ENVVARS_HARNESS, questionnaire],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=5,
+    )
+
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "FAIL: expected environment export verification failed.\n"
+
+
 def test_diagnostics_redact_all_secret_values(tmp_path: Path) -> None:
     secret_path = tmp_path / "vsphere-password"
     try:
@@ -161,7 +205,7 @@ def test_diagnostics_redact_all_secret_values(tmp_path: Path) -> None:
             "ansible",
             canary,
             canary,
-            "organization",
+            canary,
             "subscriber@example.test",
             canary,
             "false",

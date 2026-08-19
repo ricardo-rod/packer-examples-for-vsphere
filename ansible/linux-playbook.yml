@@ -9,9 +9,18 @@
     enable_cloudinit: false
     ansible_python_interpreter: auto
     ansible_python_interpreter_fallback: ['python3.13', 'python3.12', 'python3.11', 'python3.10', 'python3.9', 'python3.8', '/usr/bin/python3', 'python3']
+  pre_tasks:
+    - name: Reject Debian 11 before provisioning roles
+      ansible.builtin.assert:
+        that:
+          - not (ansible_facts['distribution'] == 'Debian' and ansible_facts['distribution_major_version'] == '11')
+        fail_msg: >-
+          Debian 11 is unsupported: its configured signed repositories do not provide the required
+          cloud-init >= 21.3 VMware datasource support.
   roles:
     - base
     - users
     - configure
     - clean
+    - cloud_init_ready
     - seal

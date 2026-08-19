@@ -4,10 +4,6 @@
 
 /*
     DESCRIPTION:
-    SUSE Customer Center credential variables used for SUSE Linux Enterprise Server builds.
-    - Variables are passed to and used by configuration scripts.
+    Compatibility file retained for SUSE Linux Enterprise Server build routing.
+    - SCC values are injected from Infisical and must not be assigned here.
 */
-
-// SUSE Customer Center Credentials
-scc_email = "packer@example.com"
-scc_code  = "VMw@re123!"

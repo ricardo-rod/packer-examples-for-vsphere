@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
-import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
@@ -29,21 +32,206 @@ PREVIOUS_PATTERN = re.compile(
 REQUIRED_GOVC_ENV = ("GOVC_URL", "GOVC_USERNAME", "GOVC_PASSWORD")
 UNSAFE_GOVC_ENV = ("GOVC_DEBUG", "GOVC_TRACE")
 EVIDENCE_FIELDS = {
-    "artifact_identity",
+    "accounts",
     "candidate",
     "candidate_build_timestamp",
+    "candidate_identity",
     "checks",
+    "cleanup",
+    "clone_identity",
+    "control_clone_identity",
+    "control_machine_id_sha256",
+    "dbus_machine_id_symlink",
     "golden",
+    "guest",
+    "machine_id_valid",
+    "machine_id_unique",
+    "machine_id_sha256",
+    "network_mode",
+    "provider_marker",
     "run_id",
     "schema_version",
+    "seal_attestation_sha256",
+    "seal_attestation_valid",
+    "ssh_host_key_fingerprint",
+    "started_at",
+    "targets",
+    "timings_ms",
     "validated_at",
+    "validation_key_fingerprint",
     "validation_clone",
     "validation_type",
+    "lock_primitive",
+    "lock_authority_identity",
+    "lock_operation_id",
+    "lock_target_identity",
+    "lock_acquired_version",
+    "acquisition_proof_sha256",
+    "validation_lock_wal",
 }
 EVIDENCE_CHECKS = {
     "build_credentials_rejected",
     "first_boot_completed",
     "operational_access_confirmed",
+}
+IDENTITY_FIELDS = {"bios_uuid", "change_version", "instance_uuid", "moref", "name"}
+TARGET_FIELDS = {
+    "datacenter_moref",
+    "datastore_moref",
+    "folder_moref",
+    "network_moref",
+    "resource_pool_moref",
+}
+GUEST_FIELDS = {
+    "cloud_init_datasource",
+    "cloud_init_status",
+    "cloud_init_version",
+    "guest_ipv4",
+    "hostname",
+    "instance_id",
+    "ipv4_agreement",
+    "provider_ipv4",
+    "selected_nic_mac",
+    "vmtools_active",
+}
+ACCOUNT_FIELDS = {
+    "ansible_username",
+    "ansible_expired",
+    "ansible_locked",
+    "ansible_no_authorized_keys",
+    "ansible_no_sudo",
+    "ansible_nologin",
+    "build_expired",
+    "build_locked",
+    "build_no_authorized_keys",
+    "build_no_sudo",
+    "build_nologin",
+    "build_username",
+    "validation_key_only",
+    "validation_password_locked",
+    "validation_sudo",
+    "validation_username",
+}
+TIMING_FIELDS = {
+    "boot_ms",
+    "cleanup_ms",
+    "clone_ms",
+    "connect_ms",
+    "ssh_ms",
+    "total_ms",
+}
+MOREF_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9-]*[0-9]")
+VM_MOREF_PATTERN = re.compile(r"vm-[0-9]+")
+UUID_PATTERN = re.compile(
+    r"[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}"
+)
+FINGERPRINT_PATTERN = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
+HASH_PATTERN = re.compile(r"[a-f0-9]{64}")
+CLONE_PATTERN = re.compile(
+    r"r102-v-(?P<digest>[a-f0-9]{40})-(?P<started>\d{8}t\d{6}z)-"
+    r"(?P<nonce>[a-f0-9]{8,13})"
+)
+HOSTNAME_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+INSTANCE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+CHANGE_VERSION_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+PROVIDER_MARKER_FIELDS = {"key", "sha256", "value"}
+PROVIDER_MARKER_KEY = "packer.validation.evidence.v3"
+LOCK_HELPER_PATH = Path("/srv/iac/packer/bin/vsphere-lock")
+LOCK_HELPER_MAX_BYTES = 64 * 1024 * 1024
+LOCK_HELPER_HARD_CAP_SECONDS = 45
+LOCK_HELPER_TERMINATION_GRACE_SECONDS = 2
+LOCK_HELPER_PARENT_TIMEOUT_SECONDS = (
+    LOCK_HELPER_HARD_CAP_SECONDS + LOCK_HELPER_TERMINATION_GRACE_SECONDS
+)
+LOCK_WAL_MAX_BYTES = 512 * 1024
+LOCK_HELPER_OUTPUT_MAX_BYTES = 256 * 1024
+LOCK_RECOVERY_MAX_BYTES = 64 * 1024
+LOCK_PRIMITIVE = "dedicated-lock-vm-extra-config-v3"
+LOCK_RESERVED_KEY = "guestinfo.packer.validation.lock.v3"
+LOCK_WAL_FIELDS = {
+    "schema_version",
+    "primitive",
+    "kind",
+    "state",
+    "operation_id",
+    "run_id",
+    "started_at",
+    "deadline",
+    "lock_identity",
+    "candidate_identity",
+    "original_reserved_key_absent",
+    "original_change_version",
+    "reserved_key",
+    "intended_values",
+    "winner",
+    "acquired_change_version",
+    "owner_value_sha256",
+    "acquisition_proof_sha256",
+    "restored_change_version",
+    "restoration_reserved_key_count",
+    "restoration_authority_identity_exact",
+    "restoration_target_identity_exact",
+    "failure",
+}
+LOCK_WAL_IDENTITY_FIELDS = {
+    "candidate_moref",
+    "candidate_name",
+    "candidate_bios_uuid",
+    "candidate_instance_uuid",
+}
+LOCK_STATUS_FIELDS = {
+    "state",
+    "lock_identity",
+    "candidate_identity",
+    "operation_id",
+    "acquired_change_version",
+    "restored_change_version",
+    "owner_value_sha256",
+    "acquisition_proof_sha256",
+    "reserved_key_count",
+}
+PROFILE_FIELDS = {
+    "schema_version",
+    "vsphere_endpoint",
+    "vsphere_insecure_connection",
+    "vsphere_datacenter",
+    "vsphere_cluster",
+    "vsphere_host",
+    "vsphere_datastore",
+    "vsphere_network",
+    "vsphere_folder",
+    "vsphere_resource_pool",
+    "vsphere_set_host_for_datastore_uploads",
+    "validation_lock_vm",
+    "common_vm_version",
+    "common_tools_upgrade_policy",
+    "common_remove_cdrom",
+    "common_template_conversion",
+    "common_content_library_enabled",
+    "common_content_library",
+    "common_content_library_ovf",
+    "common_content_library_destroy",
+    "common_content_library_skip_export",
+    "common_ovf_export_enabled",
+    "common_ovf_export_overwrite",
+    "common_ovf_export_image_files",
+    "common_iso_content_library_enabled",
+    "common_iso_content_library",
+    "common_iso_datastore",
+    "common_data_source",
+    "common_http_ip",
+    "common_http_port_min",
+    "common_http_port_max",
+    "common_ip_wait_timeout",
+    "common_ip_settle_timeout",
+    "common_shutdown_timeout",
+    "common_hcp_packer_registry_enabled",
+    "build_username",
+    "build_key",
+    "ansible_username",
+    "ansible_key",
+    "communicator_proxy_host",
+    "communicator_proxy_port",
 }
 
 
@@ -62,16 +250,44 @@ class JsonArgumentParser(argparse.ArgumentParser):
 
 
 class Govc:
-    def __init__(self, executable: str):
+    def __init__(self, executable: str, total_seconds: int):
         self.executable = executable
+        self.deadline = time.monotonic() + total_seconds
 
     def run(self, *arguments: str, error_code: str) -> str:
-        result = subprocess.run(
-            [self.executable, *arguments],
-            text=True,
-            capture_output=True,
-            check=False,
+        environment = {key: os.environ[key] for key in REQUIRED_GOVC_ENV}
+        for key in ("GOVC_INSECURE", "GOVC_DATACENTER", "GOVC_TLS_CA_CERTS", "PATH"):
+            if key in os.environ:
+                environment[key] = os.environ[key]
+        environment.update(
+            {
+                key: value
+                for key, value in os.environ.items()
+                if key.startswith(("FAKE_GOVC_", "FAKE_PROVIDER_", "FAKE_MUTATE_"))
+            }
         )
+        environment.update(
+            {
+                "GOVC_DEBUG": "false",
+                "GOVC_TRACE": "false",
+                "GOVC_PERSIST_SESSION": "false",
+                "LC_ALL": "C",
+            }
+        )
+        try:
+            remaining = self.deadline - time.monotonic()
+            if remaining <= 0:
+                raise PromotionError(error_code, "promotion deadline expired")
+            result = subprocess.run(
+                [self.executable, *arguments],
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=min(30, remaining),
+                env=environment,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise PromotionError(error_code, "govc operation timed out") from error
         if result.returncode != 0:
             raise PromotionError(error_code, "govc operation failed")
         return result.stdout
@@ -108,24 +324,28 @@ class Govc:
             return None
         return paths[0]
 
-    def template_info(self, path: str, expected_name: str) -> dict[str, object]:
-        output = self.run(
-            "vm.info", "-json", path, error_code="template_inspection_failed"
-        )
+    def template_info(
+        self, path: str, expected_name: str, *, extra_config: bool = False
+    ) -> dict[str, object]:
+        flags = ["vm.info", "-json"]
+        output = self.run(*flags, path, error_code="template_inspection_failed")
         try:
             document = json.loads(output)
-            virtual_machines = document["VirtualMachines"]
+            virtual_machines = document["virtualMachines"]
             if len(virtual_machines) != 1:
                 raise ValueError
             info = virtual_machines[0]
-            name = info["Name"]
-            is_template = info["Config"]["Template"]
-            power_state = info["Runtime"]["PowerState"]
+            name = info["name"]
+            is_template = info["config"]["template"]
+            power_state = info["runtime"]["powerState"]
             artifact_identity = {
-                "bios_uuid": info["Config"]["Uuid"],
-                "instance_uuid": info["Config"]["InstanceUuid"],
-                "moref": info["Self"]["Value"],
+                "bios_uuid": info["config"]["uuid"],
+                "instance_uuid": info["config"]["instanceUuid"],
+                "moref": info["self"]["value"],
+                "change_version": info["config"]["changeVersion"],
             }
+            annotation = info["config"].get("annotation", "")
+            extra_values = info["config"].get("extraConfig", [])
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
             raise PromotionError(
                 "invalid_govc_response", "govc returned an invalid template description"
@@ -142,11 +362,361 @@ class Govc:
             raise PromotionError(
                 "invalid_govc_response", "govc returned an invalid template description"
             )
-        return {
+        result = {
             "artifact_identity": artifact_identity,
             "template": is_template is True,
             "power_state": power_state,
         }
+        if extra_config:
+            if not isinstance(annotation, str) or not isinstance(extra_values, list):
+                raise PromotionError(
+                    "invalid_govc_response",
+                    "govc returned an invalid template description",
+                )
+            lock_keys = 0
+            for entry in extra_values:
+                if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+                    raise PromotionError(
+                        "invalid_govc_response",
+                        "govc returned an invalid template description",
+                    )
+                if entry["key"] in {
+                    LOCK_RESERVED_KEY,
+                    "guestinfo.packer.validation.lock.v2",
+                }:
+                    lock_keys += 1
+            result["lock_artifact_count"] = lock_keys
+            result["annotation_lock_artifact"] = (
+                "--- PACKER VALIDATION LOCK v1 ---" in annotation
+            )
+        return result
+
+    def field_value(self, moref: str, name: str) -> str:
+        output = self.run(
+            "fields.info",
+            "-json",
+            "-n",
+            name,
+            moref,
+            error_code="custom_field_read_failed",
+        )
+        try:
+            info = json.loads(output)["info"]
+        except (KeyError, TypeError, json.JSONDecodeError) as error:
+            raise PromotionError(
+                "invalid_govc_response", "govc returned invalid custom field JSON"
+            ) from error
+        if info == []:
+            return ""
+        if (
+            len(info) != 1
+            or set(info[0]) != {"object", "path", "name", "key", "value"}
+            or info[0]["key"] != name
+            or info[0]["object"].get("value") != moref
+            or not isinstance(info[0]["value"], str)
+        ):
+            raise PromotionError(
+                "invalid_govc_response", "govc returned invalid custom field JSON"
+            )
+        return info[0]["value"]
+
+
+def open_lock_helper(path: Path = LOCK_HELPER_PATH) -> int:
+    if not path.is_absolute() or path != Path(os.path.normpath(path)):
+        raise PromotionError("unsafe_lock_helper", "lock VM helper path is unsafe")
+    directory = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        root = os.fstat(directory)
+        if (
+            not stat.S_ISDIR(root.st_mode)
+            or root.st_uid != 0
+            or stat.S_IMODE(root.st_mode) & 0o022
+            or root.st_nlink == 0
+        ):
+            raise PromotionError("unsafe_lock_helper", "filesystem root is unsafe")
+        for component in path.parts[1:-1]:
+            child = os.open(
+                component,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+                dir_fd=directory,
+            )
+            os.close(directory)
+            directory = child
+            metadata = os.fstat(directory)
+            if (
+                not stat.S_ISDIR(metadata.st_mode)
+                or metadata.st_uid not in {0, os.getuid()}
+                or stat.S_IMODE(metadata.st_mode) & 0o022
+                or metadata.st_nlink == 0
+            ):
+                raise PromotionError(
+                    "unsafe_lock_helper", "lock VM helper parent is unsafe"
+                )
+        descriptor = os.open(
+            path.name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW, dir_fd=directory
+        )
+    except OSError as error:
+        os.close(directory)
+        raise PromotionError(
+            "unsafe_lock_helper", "lock VM helper could not be opened safely"
+        ) from error
+    except BaseException:
+        os.close(directory)
+        raise
+    os.close(directory)
+    metadata = os.fstat(descriptor)
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or metadata.st_uid not in {0, os.getuid()}
+        or metadata.st_nlink != 1
+        or stat.S_IMODE(metadata.st_mode) != 0o755
+        or not 0 < metadata.st_size <= LOCK_HELPER_MAX_BYTES
+    ):
+        os.close(descriptor)
+        raise PromotionError("unsafe_lock_helper", "lock VM helper inode is unsafe")
+    return descriptor
+
+
+class DedicatedLockVM:
+    def __init__(
+        self,
+        deadline: float,
+        wal_path: Path,
+        opened_hook=None,
+        opener=open_lock_helper,
+    ):
+        self.deadline = deadline
+        self.wal_path = wal_path
+        self.binding: dict[str, object] | None = None
+        self.opened_hook = opened_hook
+        self.opener = opener
+
+    def operation(self, operation_id: str | None = None) -> dict[str, object]:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise PromotionError("lock_vm_unavailable", "lock VM deadline expired")
+        parent_timeout = min(LOCK_HELPER_PARENT_TIMEOUT_SECONDS, remaining)
+        if parent_timeout <= LOCK_HELPER_HARD_CAP_SECONDS:
+            raise PromotionError(
+                "lock_vm_unavailable",
+                "lock VM deadline has insufficient termination margin",
+            )
+        child_timeout = LOCK_HELPER_HARD_CAP_SECONDS
+        operation_started = datetime.now(timezone.utc)
+        operation_deadline = operation_started + timedelta(seconds=child_timeout)
+        return {
+            "timeout_seconds": child_timeout,
+            "operation_id": operation_id or secrets.token_hex(16),
+            "started_at": operation_started.strftime("%Y%m%dT%H%M%SZ"),
+            "deadline": operation_deadline.strftime("%Y%m%dT%H%M%SZ"),
+            "parent_timeout": parent_timeout,
+        }
+
+    def call(
+        self,
+        request: dict[str, object],
+        error_code: str,
+        expected_status: str | None = None,
+        operation: dict[str, object] | None = None,
+        acquisition_mutation: bool = False,
+        execute: bool = False,
+    ) -> dict[str, object]:
+        operation = operation or self.operation()
+        operation_id = operation["operation_id"]
+        request = dict(request)
+        request.update(
+            {
+                "timeout_seconds": operation["timeout_seconds"],
+                "operation_id": operation_id,
+                "deadline": operation["deadline"],
+            }
+        )
+        environment = {key: os.environ[key] for key in REQUIRED_GOVC_ENV}
+        for key in (
+            "GOVC_INSECURE",
+            "GOVC_TLS_CA_CERTS",
+        ):
+            if key in os.environ:
+                environment[key] = os.environ[key]
+        environment.update({"LC_ALL": "C"})
+        descriptor = self.opener()
+        try:
+            if self.opened_hook is not None:
+                self.opened_hook(descriptor)
+            process = subprocess.run(
+                [f"/proc/self/fd/{descriptor}", *(["--execute"] if execute else [])],
+                input=canonical_json(request),
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=operation["parent_timeout"],
+                env=environment,
+                pass_fds=(descriptor,),
+            )
+        except subprocess.TimeoutExpired as error:
+            failure = PromotionError(error_code, "lock VM operation timed out")
+            failure.ambiguous = True
+            failure.operation = operation
+            raise failure from error
+        except (OSError, UnicodeError) as error:
+            failure = PromotionError(
+                error_code, "lock VM helper returned unreadable output"
+            )
+            failure.ambiguous = True
+            failure.operation = operation
+            raise failure from error
+        finally:
+            os.close(descriptor)
+        if (
+            len(process.stdout.encode()) > LOCK_HELPER_OUTPUT_MAX_BYTES
+            or process.stderr != ""
+        ):
+            failure = PromotionError(
+                error_code, "lock VM helper returned invalid output"
+            )
+            failure.ambiguous = True
+            failure.operation = operation
+            raise failure
+        try:
+            result = json.loads(
+                process.stdout, object_pairs_hook=reject_duplicate_fields
+            )
+        except (json.JSONDecodeError, ValueError) as error:
+            failure = PromotionError(
+                error_code, "lock VM helper returned invalid output"
+            )
+            failure.ambiguous = True
+            failure.operation = operation
+            raise failure from error
+        if (
+            not isinstance(result, dict)
+            or type(result.get("ok")) is not bool
+            or not isinstance(result.get("status"), str)
+            or result.get("operation_id") != operation_id
+            or expected_status is not None
+            and result.get("status") != expected_status
+        ):
+            failure = PromotionError(
+                error_code, "lock VM helper returned invalid output"
+            )
+            failure.ambiguous = acquisition_mutation
+            failure.operation = operation
+            raise failure
+        if process.returncode != 0 or result["ok"] is not True:
+            failure = PromotionError(error_code, "lock VM operation failed")
+            failure.lock_result = result
+            failure.ambiguous = acquisition_mutation
+            failure.operation = operation
+            raise failure
+        return result
+
+    def acquire(
+        self,
+        authority: dict[str, str],
+        target: dict[str, str],
+        run_id: str,
+    ) -> dict[str, object]:
+        operation = self.operation()
+        result = self.call(
+            {
+                "operation": "acquire-lock-vm",
+                "lock_identity": authority,
+                "candidate_identity": target,
+                "run_id": run_id,
+                "actor": "promotion",
+                "started_at": operation["started_at"],
+                "recovery_path": str(self.wal_path),
+            },
+            "lock_vm_unavailable",
+            "lock_vm_acquired",
+            operation,
+            True,
+            True,
+        )
+        status = validate_lock_status(result, "acquired", authority, target)
+        self.binding = {
+            "lock_identity": authority,
+            "candidate_identity": target,
+            "operation_id": operation["operation_id"],
+            "owner_value_sha256": status["owner_value_sha256"],
+            "acquisition_proof_sha256": status["acquisition_proof_sha256"],
+        }
+        return status
+
+    def _bound_call(
+        self, operation_name: str, expected: str, code: str, execute: bool
+    ) -> dict[str, object]:
+        if self.binding is None:
+            raise PromotionError(code, "exact lock VM binding is unavailable")
+        operation = self.operation(str(self.binding["operation_id"]))
+        request = {
+            "operation": operation_name,
+            "recovery_path": str(self.wal_path),
+            **self.binding,
+        }
+        return self.call(request, code, expected, operation, execute, execute)
+
+    def verify(self) -> None:
+        result = self._bound_call(
+            "verify-lock-vm", "lock_vm_owned", "candidate_changed", False
+        )
+        validate_lock_status(
+            result,
+            "acquired",
+            self.binding["lock_identity"],
+            self.binding["candidate_identity"],
+        )
+
+    def release(self) -> dict[str, object]:
+        result = self._bound_call(
+            "release-lock-vm", "lock_vm_released", "lock_release_failed", True
+        )
+        return validate_lock_status(
+            result,
+            "resolved",
+            self.binding["lock_identity"],
+            self.binding["candidate_identity"],
+        )
+
+
+def validate_lock_status(
+    result: dict[str, object], state: str, authority: object, target: object
+) -> dict[str, object]:
+    status = result.get("lock_vm_status_v3")
+    expected_fields = (
+        LOCK_STATUS_FIELDS
+        if state == "resolved"
+        else LOCK_STATUS_FIELDS - {"restored_change_version"}
+    )
+    if (
+        not isinstance(status, dict)
+        or set(status) != expected_fields
+        or status.get("state") != state
+        or status.get("lock_identity") != authority
+        or status.get("candidate_identity") != target
+        or status.get("operation_id") != result.get("operation_id")
+        or type(status.get("reserved_key_count")) is not int
+        or status["reserved_key_count"] != (1 if state == "acquired" else 0)
+        or HASH_PATTERN.fullmatch(str(status.get("owner_value_sha256", ""))) is None
+        or HASH_PATTERN.fullmatch(str(status.get("acquisition_proof_sha256", "")))
+        is None
+        or CHANGE_VERSION_PATTERN.fullmatch(
+            str(status.get("acquired_change_version", ""))
+        )
+        is None
+    ):
+        raise PromotionError(
+            "invalid_lock_response", "lock VM helper returned invalid output"
+        )
+    if state == "resolved" and (
+        CHANGE_VERSION_PATTERN.fullmatch(str(status.get("restored_change_version", "")))
+        is None
+        or status["restored_change_version"] == status["acquired_change_version"]
+    ):
+        raise PromotionError(
+            "invalid_lock_response", "lock VM helper returned invalid output"
+        )
+    return status
 
 
 def utc_timestamp(value: str | None = None) -> str:
@@ -189,6 +759,30 @@ def parse_candidate(value: str) -> tuple[str, str, str]:
             "invalid_candidate", "candidate name is invalid"
         ) from error
     return match.group("base"), match.group("timestamp"), match.group("run_id")
+
+
+def clone_names_match(
+    candidate: str, started_at: object, validation_name: object, control_name: object
+) -> bool:
+    if not all(
+        isinstance(value, str) and value.isascii() and 1 <= len(value.encode()) <= 79
+        for value in (validation_name, control_name)
+    ) or not isinstance(started_at, str):
+        return False
+    match = CLONE_PATTERN.fullmatch(validation_name)
+    if match is None or control_name != validation_name + "c":
+        return False
+    try:
+        started = datetime.strptime(started_at, "%Y%m%dT%H%M%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return False
+    digest = hashlib.sha256(candidate.encode("ascii")).hexdigest()[:40]
+    return (
+        match.group("digest") == digest
+        and match.group("started") == started.strftime("%Y%m%dt%H%M%Sz")
+    )
 
 
 def validate_inventory_path(value: str, expected_name: str | None) -> None:
@@ -249,6 +843,16 @@ def require_eligible_template(govc: Govc, path: str, name: str) -> dict[str, obj
     return info
 
 
+def require_no_lock_artifact(info: dict[str, object]) -> None:
+    if (
+        info.get("lock_artifact_count") != 0
+        or info.get("annotation_lock_artifact") is not False
+    ):
+        raise PromotionError(
+            "lock_artifact_detected", "template contains a legacy lock artifact"
+        )
+
+
 def previous_templates(govc: Govc, golden: str) -> list[str]:
     paths = govc.find(f"{golden}-previous-*", "m")
     for path in paths:
@@ -262,27 +866,89 @@ def previous_templates(govc: Govc, golden: str) -> list[str]:
     return paths
 
 
-def atomic_write(path: Path, payload: dict[str, object]) -> None:
+def atomic_write(
+    path: Path, payload: dict[str, object], *, replace: bool = True
+) -> None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o750)
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{path.name}.", dir=path.parent
-        )
-        temporary = Path(temporary_name)
+        directory = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
-            os.fchmod(descriptor, 0o600)
+            for component in path.parts[1:-1]:
+                child = os.open(
+                    component,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+                    dir_fd=directory,
+                )
+                os.close(directory)
+                directory = child
+                metadata = os.fstat(directory)
+                root_sticky = (
+                    metadata.st_uid == 0
+                    and stat.S_IMODE(metadata.st_mode) & stat.S_ISVTX
+                )
+                if metadata.st_uid not in {0, os.getuid()} or (
+                    stat.S_IMODE(metadata.st_mode) & 0o022 and not root_sticky
+                ):
+                    raise OSError("unsafe provenance parent")
+            try:
+                existing = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+            except FileNotFoundError:
+                existing = None
+            if existing is not None and (
+                not stat.S_ISREG(existing.st_mode)
+                or existing.st_uid != os.getuid()
+                or stat.S_IMODE(existing.st_mode) != 0o600
+                or existing.st_nlink != 1
+            ):
+                raise OSError("unsafe provenance target")
+            temporary_name = f".{path.name}.{secrets.token_hex(16)}"
+            descriptor = os.open(
+                temporary_name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=directory,
+            )
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump(payload, stream, separators=(",", ":"), sort_keys=True)
-                stream.write("\n")
+                stream.write(canonical_json(payload))
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, path)
+            try:
+                if replace:
+                    os.rename(
+                        temporary_name,
+                        path.name,
+                        src_dir_fd=directory,
+                        dst_dir_fd=directory,
+                    )
+                else:
+                    os.link(
+                        temporary_name,
+                        path.name,
+                        src_dir_fd=directory,
+                        dst_dir_fd=directory,
+                        follow_symlinks=False,
+                    )
+                    os.unlink(temporary_name, dir_fd=directory)
+                os.fsync(directory)
+            except BaseException:
+                try:
+                    os.unlink(temporary_name, dir_fd=directory)
+                except OSError:
+                    pass
+                raise
         finally:
-            temporary.unlink(missing_ok=True)
+            os.close(directory)
     except OSError as error:
         raise PromotionError(
             "record_write_failed", "provenance record could not be published"
         ) from error
+
+
+def write_lock_recovery(path: Path, payload: dict[str, object]) -> None:
+    if len(canonical_json(payload).encode()) > LOCK_RECOVERY_MAX_BYTES:
+        raise PromotionError(
+            "record_write_failed", "lock recovery record exceeds size bound"
+        )
+    atomic_write(path, payload)
 
 
 def output(payload: dict[str, object]) -> None:
@@ -297,8 +963,15 @@ def parser() -> argparse.ArgumentParser:
     argument_parser.add_argument("--promotion-time")
     argument_parser.add_argument("--record-path", type=Path)
     argument_parser.add_argument("--validation-evidence", type=Path)
+    argument_parser.add_argument("--profile-file", type=Path)
     argument_parser.add_argument(
         "--max-evidence-age-seconds", type=evidence_age, default=3600
+    )
+    argument_parser.add_argument(
+        "--operation-timeout-seconds", type=operation_timeout, default=600
+    )
+    argument_parser.add_argument(
+        "--rollback-timeout-seconds", type=operation_timeout, default=300
     )
     return argument_parser
 
@@ -325,6 +998,16 @@ def evidence_age(value: str) -> int:
     return seconds
 
 
+def operation_timeout(value: str) -> int:
+    try:
+        seconds = int(value)
+    except ValueError as error:
+        raise PromotionError("invalid_cli", "command line is invalid") from error
+    if not 30 <= seconds <= 1800:
+        raise PromotionError("invalid_cli", "command line is invalid")
+    return seconds
+
+
 def reject_duplicate_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     document: dict[str, object] = {}
     for key, value in pairs:
@@ -334,15 +1017,22 @@ def reject_duplicate_fields(pairs: list[tuple[str, object]]) -> dict[str, object
     return document
 
 
-def read_evidence(path: Path) -> str:
+def canonical_json(document: object) -> str:
+    return (
+        json.dumps(document, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        + "\n"
+    )
+
+
+def read_evidence(
+    path: Path, max_bytes: int = 32_768, code: str = "unsafe_evidence"
+) -> str:
     path = validate_record_path(path)
     directory = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         root_metadata = os.fstat(directory)
         if root_metadata.st_uid != 0 or stat.S_IMODE(root_metadata.st_mode) & 0o022:
-            raise PromotionError(
-                "unsafe_evidence", "validation evidence path is unsafe"
-            )
+            raise PromotionError(code, "validation input path is unsafe")
         for component in path.parts[1:-1]:
             child = os.open(
                 component,
@@ -356,9 +1046,7 @@ def read_evidence(path: Path) -> str:
                 metadata.st_uid not in {0, os.getuid()}
                 or stat.S_IMODE(metadata.st_mode) & 0o022
             ):
-                raise PromotionError(
-                    "unsafe_evidence", "validation evidence path is unsafe"
-                )
+                raise PromotionError(code, "validation input path is unsafe")
         descriptor = os.open(
             path.name,
             os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW,
@@ -370,11 +1058,10 @@ def read_evidence(path: Path) -> str:
                 not stat.S_ISREG(metadata.st_mode)
                 or stat.S_IMODE(metadata.st_mode) != 0o600
                 or metadata.st_uid != os.getuid()
-                or metadata.st_size > 16_384
+                or metadata.st_nlink != 1
+                or metadata.st_size > max_bytes
             ):
-                raise PromotionError(
-                    "unsafe_evidence", "validation evidence is not a safe file"
-                )
+                raise PromotionError(code, "validation input is not a safe file")
             with os.fdopen(descriptor, encoding="utf-8") as stream:
                 descriptor = -1
                 return stream.read()
@@ -383,10 +1070,171 @@ def read_evidence(path: Path) -> str:
                 os.close(descriptor)
     except (OSError, UnicodeError) as error:
         raise PromotionError(
-            "unsafe_evidence", "validation evidence could not be read safely"
+            code, "validation input could not be read safely"
         ) from error
     finally:
         os.close(directory)
+
+
+def validation_lock_vm_from_profile(path: Path) -> str:
+    raw = read_evidence(path, 64 * 1024, "unsafe_profile")
+    document: dict[str, object] = {}
+    for line in raw.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"([a-z][a-z0-9_]*):(?: (.*))?", line)
+        if match is None or match.group(1) in document:
+            raise PromotionError("invalid_profile", "profile validation failed")
+        name, scalar = match.group(1), match.group(2) or ""
+        try:
+            value = json.loads(scalar)
+        except json.JSONDecodeError:
+            if re.fullmatch(r"[A-Za-z0-9_./:@+-]+", scalar) is None:
+                raise PromotionError(
+                    "invalid_profile", "profile validation failed"
+                ) from None
+            value = scalar
+        if isinstance(value, (dict, list, float)):
+            raise PromotionError("invalid_profile", "profile validation failed")
+        document[name] = value
+    if set(document) != PROFILE_FIELDS or document.get("schema_version") != 2:
+        raise PromotionError("invalid_profile", "profile validation failed")
+    value = document.get("validation_lock_vm")
+    if not isinstance(value, str):
+        raise PromotionError("invalid_profile", "profile validation failed")
+    validate_inventory_path(value, None)
+    return value
+
+
+def wal_identity(identity: dict[str, object]) -> dict[str, object]:
+    return {
+        "candidate_moref": identity["moref"],
+        "candidate_name": identity["name"],
+        "candidate_bios_uuid": identity["bios_uuid"],
+        "candidate_instance_uuid": identity["instance_uuid"],
+    }
+
+
+def resolved_validation_wal(
+    path: Path, document: dict[str, object]
+) -> dict[str, object]:
+    expected_name = path.name + ".lock-wal-v3.json"
+    if document.get("validation_lock_wal") != expected_name:
+        raise PromotionError(
+            "evidence_mismatch", "validation WAL does not match evidence"
+        )
+    wal_path = path.with_name(expected_name)
+    raw = read_evidence(wal_path, LOCK_WAL_MAX_BYTES, "unsafe_validation_wal")
+    try:
+        wal = json.loads(raw, object_pairs_hook=reject_duplicate_fields)
+    except (json.JSONDecodeError, TypeError) as error:
+        raise PromotionError(
+            "invalid_validation_wal", "validation WAL is invalid"
+        ) from error
+    authority = document["lock_authority_identity"]
+    target = document["lock_target_identity"]
+    expected_authority = wal_identity(authority)
+    expected_target = wal_identity(target)
+    if (
+        not isinstance(wal, dict)
+        or set(wal) != LOCK_WAL_FIELDS
+        or raw != canonical_json(wal)
+        or wal.get("schema_version") != 3
+        or wal.get("primitive") != LOCK_PRIMITIVE
+        or wal.get("kind") != "lock-vm-acquire"
+        or wal.get("state") != "resolved"
+        or wal.get("operation_id") != document.get("lock_operation_id")
+        or wal.get("run_id") != document.get("run_id")
+        or wal.get("lock_identity") != expected_authority
+        or wal.get("candidate_identity") != expected_target
+        or wal.get("original_reserved_key_absent") is not True
+        or wal.get("reserved_key") != LOCK_RESERVED_KEY
+        or wal.get("winner") != "owner"
+        or wal.get("acquired_change_version") != document.get("lock_acquired_version")
+        or wal.get("acquisition_proof_sha256")
+        != document.get("acquisition_proof_sha256")
+        or wal.get("restoration_reserved_key_count") != 0
+        or wal.get("restoration_authority_identity_exact") is not True
+        or wal.get("restoration_target_identity_exact") is not True
+        or wal.get("failure") != ""
+        or not isinstance(wal.get("intended_values"), list)
+        or len(wal["intended_values"]) != 1
+    ):
+        raise PromotionError(
+            "evidence_mismatch", "validation WAL does not match evidence"
+        )
+    intent = wal["intended_values"][0]
+    if (
+        not isinstance(intent, dict)
+        or set(intent) != {"name", "value", "value_sha256"}
+        or intent.get("name") != "owner"
+        or not isinstance(intent.get("value"), str)
+        or hashlib.sha256(intent["value"].encode()).hexdigest()
+        != intent.get("value_sha256")
+        or intent.get("value_sha256") != wal.get("owner_value_sha256")
+    ):
+        raise PromotionError("invalid_validation_wal", "validation WAL is invalid")
+    try:
+        owner = json.loads(intent["value"], object_pairs_hook=reject_duplicate_fields)
+    except (json.JSONDecodeError, TypeError) as error:
+        raise PromotionError(
+            "invalid_validation_wal", "validation WAL is invalid"
+        ) from error
+    target_digest = hashlib.sha256(canonical_json(expected_target).encode()).hexdigest()
+    if (
+        canonical_json(owner).removesuffix("\n") != intent["value"]
+        or not isinstance(owner, dict)
+        or set(owner)
+        != {
+            "actor",
+            "authority_moref",
+            "candidate_moref",
+            "deadline",
+            "operation_id",
+            "primitive",
+            "run_id",
+            "schema_version",
+            "started_at",
+            "target_identity_sha256",
+        }
+        or owner.get("authority_moref") != expected_authority["candidate_moref"]
+        or owner.get("candidate_moref") != expected_target["candidate_moref"]
+        or owner.get("operation_id") != wal["operation_id"]
+        or owner.get("primitive") != LOCK_PRIMITIVE
+        or owner.get("run_id") != wal["run_id"]
+        or owner.get("schema_version") != 3
+        or owner.get("target_identity_sha256") != target_digest
+    ):
+        raise PromotionError(
+            "evidence_mismatch", "validation WAL does not match evidence"
+        )
+    started = timestamp_value(str(wal.get("started_at")), "invalid_validation_wal")
+    deadline = timestamp_value(str(wal.get("deadline")), "invalid_validation_wal")
+    if (
+        owner.get("started_at") != wal["started_at"]
+        or owner.get("deadline") != wal["deadline"]
+        or not started < deadline <= started + timedelta(seconds=45)
+    ):
+        raise PromotionError("invalid_validation_wal", "validation WAL is invalid")
+    proof_payload = {
+        "schema_version": 3,
+        "primitive": LOCK_PRIMITIVE,
+        "lock_identity": expected_authority,
+        "candidate_identity": expected_target,
+        "operation_id": wal["operation_id"],
+        "owner_value_sha256": wal["owner_value_sha256"],
+        "acquired_change_version": wal["acquired_change_version"],
+    }
+    proof = hashlib.sha256(canonical_json(proof_payload).encode()).hexdigest()
+    if proof != wal["acquisition_proof_sha256"] or wal["restored_change_version"] in {
+        "",
+        wal["original_change_version"],
+        wal["acquired_change_version"],
+    }:
+        raise PromotionError(
+            "evidence_mismatch", "validation WAL does not match evidence"
+        )
+    return wal
 
 
 def validation_evidence(
@@ -410,34 +1258,239 @@ def validation_evidence(
         ) from error
     if not isinstance(document, dict) or set(document) != EVIDENCE_FIELDS:
         raise PromotionError("invalid_evidence", "validation evidence is invalid")
-    canonical = json.dumps(document, separators=(",", ":"), sort_keys=True) + "\n"
+    canonical = canonical_json(document)
     if raw != canonical:
         raise PromotionError("invalid_evidence", "validation evidence is invalid")
 
     checks = document["checks"]
-    expected_clone = f"{candidate}-validation"
+    candidate_identity = document["candidate_identity"]
+    clone_identity = document["clone_identity"]
+    control_identity = document["control_clone_identity"]
+    targets = document["targets"]
+    guest = document["guest"]
+    accounts = document["accounts"]
+    timings = document["timings_ms"]
+    provider_marker = document["provider_marker"]
     if (
         type(document["schema_version"]) is not int
-        or document["schema_version"] != 1
-        or document["validation_type"] != "external-disposable-clone-first-boot"
+        or document["schema_version"] != 3
+        or document["validation_type"] != "govmomi-disposable-clone-first-boot"
+        or document["network_mode"] != "dhcp"
         or document["candidate"] != candidate
         or document["candidate_build_timestamp"] != candidate_timestamp
         or document["run_id"] != run_id
         or document["golden"] != golden
-        or document["validation_clone"] != expected_clone
+        or not isinstance(document["validation_clone"], str)
+        or not clone_names_match(
+            candidate,
+            document.get("started_at"),
+            document["validation_clone"],
+            control_identity.get("name") if isinstance(control_identity, dict) else None,
+        )
+        or document["cleanup"] != "verified_absent"
+        or not isinstance(candidate_identity, dict)
+        or set(candidate_identity) != IDENTITY_FIELDS
+        or any(type(value) is not str for value in candidate_identity.values())
+        or candidate_identity.get("name") != candidate
+        or VM_MOREF_PATTERN.fullmatch(candidate_identity.get("moref", "")) is None
+        or UUID_PATTERN.fullmatch(candidate_identity.get("bios_uuid", "")) is None
+        or UUID_PATTERN.fullmatch(candidate_identity.get("instance_uuid", "")) is None
+        or CHANGE_VERSION_PATTERN.fullmatch(
+            candidate_identity.get("change_version", "")
+        )
+        is None
+        or not isinstance(clone_identity, dict)
+        or set(clone_identity) != IDENTITY_FIELDS
+        or any(type(value) is not str for value in clone_identity.values())
+        or clone_identity.get("name") != document["validation_clone"]
+        or VM_MOREF_PATTERN.fullmatch(clone_identity.get("moref", "")) is None
+        or UUID_PATTERN.fullmatch(clone_identity.get("bios_uuid", "")) is None
+        or UUID_PATTERN.fullmatch(clone_identity.get("instance_uuid", "")) is None
+        or CHANGE_VERSION_PATTERN.fullmatch(clone_identity.get("change_version", ""))
+        is None
+        or candidate_identity.get("moref") == clone_identity.get("moref")
+        or not isinstance(control_identity, dict)
+        or set(control_identity) != IDENTITY_FIELDS
+        or any(type(value) is not str for value in control_identity.values())
+        or VM_MOREF_PATTERN.fullmatch(control_identity.get("moref", "")) is None
+        or UUID_PATTERN.fullmatch(control_identity.get("bios_uuid", "")) is None
+        or UUID_PATTERN.fullmatch(control_identity.get("instance_uuid", "")) is None
+        or CHANGE_VERSION_PATTERN.fullmatch(control_identity.get("change_version", ""))
+        is None
+        or control_identity.get("moref")
+        in {candidate_identity.get("moref"), clone_identity.get("moref")}
+        or not isinstance(targets, dict)
+        or set(targets) != TARGET_FIELDS
+        or any(
+            type(value) is not str or MOREF_PATTERN.fullmatch(value) is None
+            for value in targets.values()
+        )
+        or not isinstance(guest, dict)
+        or set(guest) != GUEST_FIELDS
+        or guest.get("cloud_init_status") != "done"
+        or guest.get("cloud_init_datasource") != "vmware"
+        or guest.get("vmtools_active") is not True
+        or guest.get("ipv4_agreement") is not True
+        or guest.get("provider_ipv4") != guest.get("guest_ipv4")
+        or type(guest.get("selected_nic_mac")) is not str
+        or re.fullmatch(
+            r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", guest.get("selected_nic_mac", "")
+        )
+        is None
+        or type(guest.get("hostname")) is not str
+        or HOSTNAME_PATTERN.fullmatch(guest.get("hostname", "")) is None
+        or type(guest.get("instance_id")) is not str
+        or INSTANCE_PATTERN.fullmatch(guest.get("instance_id", "")) is None
+        or not isinstance(accounts, dict)
+        or set(accounts) != ACCOUNT_FIELDS
+        or any(
+            accounts[field] is not True
+            for field in ACCOUNT_FIELDS
+            if field
+            not in {"build_username", "ansible_username", "validation_username"}
+        )
+        or any(
+            type(accounts[field]) is not str
+            or re.fullmatch(r"[a-z_][a-z0-9_-]{0,30}\$?", accounts[field]) is None
+            for field in (
+                "build_username",
+                "ansible_username",
+                "validation_username",
+            )
+        )
+        or len(
+            {
+                accounts["build_username"],
+                accounts["ansible_username"],
+                accounts["validation_username"],
+            }
+        )
+        != 3
+        or document["machine_id_valid"] is not True
+        or document["machine_id_unique"] is not True
+        or type(document["control_machine_id_sha256"]) is not str
+        or HASH_PATTERN.fullmatch(document["control_machine_id_sha256"]) is None
+        or document["control_machine_id_sha256"] == document["machine_id_sha256"]
+        or document["dbus_machine_id_symlink"] is not True
+        or document["seal_attestation_valid"] is not True
+        or type(document["machine_id_sha256"]) is not str
+        or HASH_PATTERN.fullmatch(document["machine_id_sha256"]) is None
+        or type(document["seal_attestation_sha256"]) is not str
+        or HASH_PATTERN.fullmatch(document["seal_attestation_sha256"]) is None
+        or type(document["validation_key_fingerprint"]) is not str
+        or FINGERPRINT_PATTERN.fullmatch(document["validation_key_fingerprint"]) is None
+        or type(document["ssh_host_key_fingerprint"]) is not str
+        or FINGERPRINT_PATTERN.fullmatch(document["ssh_host_key_fingerprint"]) is None
+        or not isinstance(timings, dict)
+        or set(timings) != TIMING_FIELDS
+        or any(
+            type(value) is not int or not 0 <= value <= 3_600_000
+            for value in timings.values()
+        )
+        or any(
+            timings["total_ms"] < timings[field]
+            for field in TIMING_FIELDS - {"total_ms"}
+        )
         or not isinstance(checks, dict)
         or set(checks) != EVIDENCE_CHECKS
         or any(value is not True for value in checks.values())
+        or not isinstance(provider_marker, dict)
+        or set(provider_marker) != PROVIDER_MARKER_FIELDS
+        or provider_marker.get("key") != PROVIDER_MARKER_KEY
+        or type(provider_marker.get("value")) is not str
+        or type(provider_marker.get("sha256")) is not str
+        or HASH_PATTERN.fullmatch(provider_marker.get("sha256", "")) is None
+        or document.get("lock_primitive") != LOCK_PRIMITIVE
+        or not isinstance(document.get("lock_authority_identity"), dict)
+        or set(document["lock_authority_identity"])
+        != IDENTITY_FIELDS - {"change_version"}
+        or not isinstance(document.get("lock_target_identity"), dict)
+        or set(document["lock_target_identity"]) != IDENTITY_FIELDS - {"change_version"}
+        or document["lock_target_identity"]
+        != {
+            key: candidate_identity[key] for key in IDENTITY_FIELDS - {"change_version"}
+        }
+        or document["lock_authority_identity"].get("moref")
+        == candidate_identity.get("moref")
+        or VM_MOREF_PATTERN.fullmatch(
+            str(document["lock_authority_identity"].get("moref", ""))
+        )
+        is None
+        or any(
+            not isinstance(value, str) or value == ""
+            for value in document["lock_authority_identity"].values()
+        )
+        or not isinstance(document.get("lock_operation_id"), str)
+        or re.fullmatch(r"[a-f0-9]{32}", document["lock_operation_id"]) is None
+        or not isinstance(document.get("lock_acquired_version"), str)
+        or CHANGE_VERSION_PATTERN.fullmatch(document["lock_acquired_version"]) is None
+        or not isinstance(document.get("acquisition_proof_sha256"), str)
+        or HASH_PATTERN.fullmatch(document["acquisition_proof_sha256"]) is None
+        or not isinstance(document.get("validation_lock_wal"), str)
+        or re.fullmatch(
+            r"[A-Za-z0-9._-]{1,255}\.lock-wal-v3\.json", document["validation_lock_wal"]
+        )
+        is None
     ):
         raise PromotionError("evidence_mismatch", "validation evidence does not match")
 
+    try:
+        provider_ip = ipaddress.ip_address(guest["provider_ipv4"])
+        version = tuple(
+            int(value) for value in guest["cloud_init_version"].split(".")[:2]
+        )
+    except (ipaddress.AddressValueError, AttributeError, TypeError, ValueError):
+        raise PromotionError(
+            "invalid_evidence", "validation evidence is invalid"
+        ) from None
+    if (
+        provider_ip.version != 4
+        or provider_ip.is_loopback
+        or provider_ip.is_link_local
+        or version < (21, 3)
+    ):
+        raise PromotionError("evidence_mismatch", "validation evidence does not match")
+    if (
+        hashlib.sha256(provider_marker["value"].encode()).hexdigest()
+        != provider_marker["sha256"]
+    ):
+        raise PromotionError("evidence_mismatch", "validation evidence does not match")
+    try:
+        marker_value = json.loads(
+            provider_marker["value"], object_pairs_hook=reject_duplicate_fields
+        )
+    except (json.JSONDecodeError, TypeError) as error:
+        raise PromotionError(
+            "invalid_evidence", "validation evidence is invalid"
+        ) from error
+    if canonical_json(marker_value).removesuffix("\n") != provider_marker["value"]:
+        raise PromotionError("invalid_evidence", "validation evidence is invalid")
+    without_marker = dict(document)
+    del without_marker["provider_marker"]
+    evidence_digest = hashlib.sha256(
+        canonical_json(without_marker).encode()
+    ).hexdigest()
+    expected_marker = {
+        "candidate_bios_uuid": candidate_identity["bios_uuid"],
+        "candidate_change_version": candidate_identity["change_version"],
+        "candidate_instance_uuid": candidate_identity["instance_uuid"],
+        "candidate_moref": candidate_identity["moref"],
+        "evidence_sha256": evidence_digest,
+        "run_id": run_id,
+        "schema_version": 3,
+    }
+    if marker_value != expected_marker:
+        raise PromotionError("evidence_mismatch", "validation evidence does not match")
     validated_at = document["validated_at"]
-    if not isinstance(validated_at, str):
+    started_at = document["started_at"]
+    if not isinstance(validated_at, str) or not isinstance(started_at, str):
         raise PromotionError("invalid_evidence", "validation evidence is invalid")
     built = timestamp_value(candidate_timestamp, "invalid_evidence")
+    started = timestamp_value(started_at, "invalid_evidence")
     validated = timestamp_value(validated_at, "invalid_evidence")
-    if not built < validated <= current_time or current_time - validated > timedelta(
-        seconds=max_age_seconds
+    if (
+        not built < started <= validated <= current_time
+        or current_time - validated > timedelta(seconds=max_age_seconds)
     ):
         raise PromotionError("evidence_mismatch", "validation evidence does not match")
     return document
@@ -446,14 +1499,29 @@ def validation_evidence(
 def require_evidence_identity(
     evidence: dict[str, object], candidate_info: dict[str, object]
 ) -> None:
-    identity = evidence["artifact_identity"]
+    identity = evidence["candidate_identity"]
     if (
         not isinstance(identity, dict)
-        or set(identity) != {"bios_uuid", "instance_uuid", "moref"}
+        or set(identity) != IDENTITY_FIELDS
         or any(type(value) is not str for value in identity.values())
-        or identity != candidate_info["artifact_identity"]
+        or identity["name"] == ""
+        or {key: identity[key] for key in ("bios_uuid", "instance_uuid", "moref")}
+        != {
+            key: candidate_info["artifact_identity"][key]
+            for key in ("bios_uuid", "instance_uuid", "moref")
+        }
     ):
         raise PromotionError("evidence_mismatch", "validation evidence does not match")
+
+
+def require_provider_marker(
+    evidence: dict[str, object], candidate_info: dict[str, object]
+) -> None:
+    marker = evidence["provider_marker"]
+    if candidate_info.get("provider_marker") != marker["value"]:
+        raise PromotionError(
+            "evidence_mismatch", "provider marker does not match evidence"
+        )
 
 
 def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
@@ -480,13 +1548,58 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
         current_time,
         arguments.max_evidence_age_seconds,
     )
-    govc = Govc(validate_environment())
+    assert arguments.validation_evidence is not None
+    validation_wal = resolved_validation_wal(arguments.validation_evidence, evidence)
+    if arguments.profile_file is None:
+        raise PromotionError("invalid_profile", "profile validation failed")
+    lock_inventory_path = validation_lock_vm_from_profile(arguments.profile_file)
+    govc = Govc(validate_environment(), arguments.operation_timeout_seconds)
     candidate_path = govc.exact_path(arguments.candidate, "m")
     assert candidate_path is not None
     candidate_info = require_eligible_template(
         govc, candidate_path, arguments.candidate
     )
     require_evidence_identity(evidence, candidate_info)
+    candidate_moref = candidate_info["artifact_identity"]["moref"]
+    lock_name = PurePosixPath(lock_inventory_path).name
+    lock_info = govc.template_info(lock_inventory_path, lock_name)
+    if lock_info["template"] or lock_info["power_state"] != "poweredOff":
+        raise PromotionError("invalid_lock_authority", "lock authority is not eligible")
+    lock_identity = {
+        "candidate_moref": lock_info["artifact_identity"]["moref"],
+        "candidate_name": lock_name,
+        "candidate_bios_uuid": lock_info["artifact_identity"]["bios_uuid"],
+        "candidate_instance_uuid": lock_info["artifact_identity"]["instance_uuid"],
+    }
+    target_identity = {
+        "candidate_moref": candidate_info["artifact_identity"]["moref"],
+        "candidate_name": arguments.candidate,
+        "candidate_bios_uuid": candidate_info["artifact_identity"]["bios_uuid"],
+        "candidate_instance_uuid": candidate_info["artifact_identity"]["instance_uuid"],
+    }
+    if (
+        lock_identity != validation_wal["lock_identity"]
+        or target_identity != validation_wal["candidate_identity"]
+    ):
+        raise PromotionError(
+            "evidence_mismatch", "validation lock identities do not match"
+        )
+    exact_candidate_info = govc.template_info(
+        candidate_moref, arguments.candidate, extra_config=True
+    )
+    require_no_lock_artifact(exact_candidate_info)
+    exact_candidate_info["provider_marker"] = govc.field_value(
+        candidate_moref, PROVIDER_MARKER_KEY
+    )
+    if (
+        not exact_candidate_info["template"]
+        or exact_candidate_info["power_state"] != "poweredOff"
+    ):
+        raise PromotionError(
+            "ineligible_template", "template is not eligible for promotion"
+        )
+    require_evidence_identity(evidence, exact_candidate_info)
+    require_provider_marker(evidence, exact_candidate_info)
     golden_path = govc.exact_path(golden, "m", required=False)
     if golden_path is not None:
         require_eligible_template(govc, golden_path, golden)
@@ -531,14 +1644,44 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
     if arguments.dry_run:
         return 0, result
 
+    wal_path = record_path.with_name(record_path.name + ".lock-wal-v3.json")
+    lock = DedicatedLockVM(govc.deadline, wal_path=wal_path)
+    lock.acquire(lock_identity, target_identity, run_id)
+    observed_candidate_version = candidate_info["artifact_identity"]["change_version"]
+
     previous_path = str(PurePosixPath(parent) / previous_name)
     rotated = False
     promoted = False
+    failed = False
+    recovery_deadline = 0.0
     try:
+        exact_candidate_info = govc.template_info(
+            candidate_moref, arguments.candidate, extra_config=True
+        )
+        require_no_lock_artifact(exact_candidate_info)
+        exact_candidate_info["provider_marker"] = govc.field_value(
+            candidate_moref, PROVIDER_MARKER_KEY
+        )
+        require_evidence_identity(evidence, exact_candidate_info)
+        require_provider_marker(evidence, exact_candidate_info)
+        if (
+            exact_candidate_info["artifact_identity"]["change_version"]
+            != observed_candidate_version
+        ):
+            raise PromotionError(
+                "candidate_changed", "candidate changed after lock acquisition"
+            )
+        if (
+            not exact_candidate_info["template"]
+            or exact_candidate_info["power_state"] != "poweredOff"
+        ):
+            raise PromotionError(
+                "ineligible_template", "template is not eligible for promotion"
+            )
         govc.run(
             "vm.clone",
             "-vm",
-            candidate_path,
+            candidate_moref,
             "-folder",
             parent,
             temporary_name,
@@ -546,9 +1689,29 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
         )
         clone_path = govc.exact_path(temporary_name, "m")
         assert clone_path is not None
-        clone_info = govc.template_info(clone_path, temporary_name)
+        clone_info = govc.template_info(clone_path, temporary_name, extra_config=True)
+        require_no_lock_artifact(clone_info)
         if clone_info["template"] or clone_info["power_state"] != "poweredOff":
             raise PromotionError("invalid_clone", "temporary clone is not eligible")
+        source_after = govc.template_info(
+            candidate_moref, arguments.candidate, extra_config=True
+        )
+        require_no_lock_artifact(source_after)
+        source_after["provider_marker"] = govc.field_value(
+            candidate_moref, PROVIDER_MARKER_KEY
+        )
+        lock.verify()
+        if (
+            source_after["artifact_identity"]
+            != exact_candidate_info["artifact_identity"]
+            or source_after["provider_marker"] != evidence["provider_marker"]["value"]
+            or source_after["artifact_identity"]["change_version"]
+            != observed_candidate_version
+        ):
+            govc.run(
+                "vm.destroy", clone_path, error_code="changed_source_cleanup_failed"
+            )
+            raise PromotionError("candidate_changed", "candidate changed during clone")
         govc.run("vm.markastemplate", clone_path, error_code="mark_template_failed")
         template_path = govc.exact_path(temporary_name, "m")
         assert template_path is not None
@@ -576,6 +1739,9 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
         assert new_golden_path is not None
         require_eligible_template(govc, new_golden_path, golden)
     except (PromotionError, AssertionError) as error:
+        failed = True
+        rollback = Govc(govc.executable, arguments.rollback_timeout_seconds)
+        recovery_deadline = rollback.deadline
         failure = (
             error
             if isinstance(error, PromotionError)
@@ -588,14 +1754,14 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
             rollback_status = "attempted"
             try:
                 if promoted:
-                    govc.run(
+                    rollback.run(
                         "object.rename",
                         str(PurePosixPath(parent) / golden),
                         temporary_name,
                         error_code="rollback_new_golden_failed",
                     )
                 if rotated:
-                    govc.run(
+                    rollback.run(
                         "object.rename",
                         previous_path,
                         golden,
@@ -610,9 +1776,9 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
                 }
         elif not promoted:
             try:
-                existing = govc.exact_path(temporary_name, "m", required=False)
+                existing = rollback.exact_path(temporary_name, "m", required=False)
                 if existing is not None:
-                    govc.run(
+                    rollback.run(
                         "vm.destroy", existing, error_code="temporary_cleanup_failed"
                     )
             except PromotionError:
@@ -628,34 +1794,77 @@ def promote(arguments: argparse.Namespace) -> tuple[int, dict[str, object]]:
                 atomic_write(record_path, result)
             except PromotionError:
                 result["record_path"] = None
-        return 1, result
-
-    cleanup = "not_needed"
-    for stale_path in old_previous_paths:
-        try:
-            govc.run("vm.destroy", stale_path, error_code="retention_cleanup_failed")
-        except PromotionError:
-            cleanup = "follow_up_required"
-            break
-    result.update(
-        cleanup=cleanup,
-        status=(
-            "promoted_cleanup_pending"
-            if cleanup == "follow_up_required"
-            else "promoted"
-        ),
-    )
-    try:
-        atomic_write(record_path, result)
-    except PromotionError as error:
+    operation_status = 1
+    if not failed:
+        cleanup = "not_needed"
+        for stale_path in old_previous_paths:
+            try:
+                govc.run(
+                    "vm.destroy", stale_path, error_code="retention_cleanup_failed"
+                )
+            except PromotionError:
+                cleanup = "follow_up_required"
+                break
         result.update(
-            ok=False,
-            record_path=None,
-            status="promoted_record_failed",
-            error={"code": error.code, "message": error.message},
+            cleanup=cleanup,
+            status=(
+                "promoted_cleanup_pending"
+                if cleanup == "follow_up_required"
+                else "promoted"
+            ),
         )
+        try:
+            atomic_write(record_path, result)
+            operation_status = 1 if cleanup == "follow_up_required" else 0
+        except PromotionError as error:
+            result.update(
+                ok=False,
+                record_path=None,
+                status="promoted_record_failed",
+                error={"code": error.code, "message": error.message},
+            )
+            operation_status = 1
+
+    if recovery_deadline == 0.0:
+        recovery_deadline = time.monotonic() + arguments.rollback_timeout_seconds
+    release = DedicatedLockVM(recovery_deadline, wal_path=wal_path)
+    release.binding = lock.binding
+    try:
+        release.release()
+    except PromotionError as error:
+        recovery_path = record_path.with_name(record_path.name + ".lock-recovery.json")
+        recovery = {
+            "candidate": arguments.candidate,
+            "lock_authority_moref": lock_identity["candidate_moref"],
+            "target_moref": candidate_moref,
+            "wal_path": str(wal_path),
+            "wal_basename": wal_path.name,
+            "operation_id": lock.binding["operation_id"],
+            "owner_value_sha256": lock.binding["owner_value_sha256"],
+            "acquisition_proof_sha256": lock.binding["acquisition_proof_sha256"],
+            "provider_state": "release_unverified",
+            "clone_state": result.get("status"),
+            "status": "lock_vm_release_unverified",
+        }
+        try:
+            write_lock_recovery(recovery_path, recovery)
+            recovery_value = str(recovery_path)
+        except PromotionError:
+            recovery_value = None
+        operation_ok = result.get("ok") is True
+        result.update(ok=False, lock_recovery_path=recovery_value)
+        if operation_ok:
+            result.update(
+                status="lock_release_failed",
+                error={"code": error.code, "message": error.message},
+            )
+        else:
+            result["lock_release_error"] = {
+                "code": error.code,
+                "message": error.message,
+            }
         return 1, result
-    return (1 if cleanup == "follow_up_required" else 0), result
+    return operation_status, result
 
 
 def main() -> int:

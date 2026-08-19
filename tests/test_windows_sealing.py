@@ -68,14 +68,14 @@ def test_windows_installation_credentials_and_setup_caches_are_scrubbed() -> Non
 def test_windows_attestation_contains_no_identity_or_secret() -> None:
     script = (ROLE / "templates/Seal-WindowsImage.ps1.j2").read_text()
     record = script.split("$record = [ordered]@{", 1)[1].split("\n    }", 1)[0]
-    assert set(re.findall(r"^\s*([a-z_]+)\s*=", record, re.M)) == {
+    assert set(re.findall(r"^\s*([a-z_]+)\s*=", record, re.MULTILINE)) == {
         "bootstrap",
         "credentials",
         "platform",
         "schema_version",
         "status",
     }
-    assert not re.search(r"password|key|token|secret|username", record, re.I)
+    assert not re.search(r"password|key|token|secret|username", record, re.IGNORECASE)
 
 
 def test_all_windows_templates_use_generalizing_final_shutdown() -> None:

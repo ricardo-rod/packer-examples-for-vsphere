@@ -63,6 +63,7 @@ skipx
 ### Packages selection.
 %packages --ignoremissing --excludedocs
 @core
+${additional_packages}
 -iwl*firmware
 %end
 

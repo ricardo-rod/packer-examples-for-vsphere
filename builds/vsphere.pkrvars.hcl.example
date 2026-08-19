@@ -8,10 +8,9 @@
     - Variables are use by the source blocks.
 */
 
-// vSphere Credentials
+// vSphere Connection
+// Credentials are injected from Infisical and must not be assigned here.
 vsphere_endpoint            = "sfo-w01-vc01.example.com"
-vsphere_username            = "svc-packer-vsphere@example.com"
-vsphere_password            = "VMw@re123!"
 vsphere_insecure_connection = false
 
 // vSphere Settings

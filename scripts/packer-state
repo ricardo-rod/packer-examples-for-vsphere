@@ -6,6 +6,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import stat
 import tempfile
 from pathlib import Path, PurePosixPath
 
@@ -28,6 +30,11 @@ ENVIRONMENT = {
 }
 PROJECT_CONFIG_ENV = "PACKER_STATE_PROJECT_CONFIG"
 DEFAULT_PROJECT_CONFIG = f"{ROOT}/config/packer-state.json"
+MAX_PLUGIN_PATH_COMPONENTS = 128
+MAX_PLUGIN_TREE_ENTRIES = 256
+MAX_PLUGIN_BINARY_BYTES = 512 * 1024 * 1024
+PLUGIN_DIRECTORY_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+PLUGIN_HOST_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
 
 
 class CliError(ValueError):
@@ -66,7 +73,12 @@ def parser() -> JsonArgumentParser:
     for name in ("resolve", "evaluate"):
         command = commands.add_parser(name, add_help=False)
         for field in DEFAULTS:
-            command.add_argument(f"--{field}")
+            if field != "logs":
+                command.add_argument(f"--{field}")
+        logging = command.add_mutually_exclusive_group()
+        logging.add_argument("--logs")
+        logging.add_argument("--no-logs", action="store_true")
+        command.add_argument("--plugins")
         command.add_argument("--project-config")
         if name == "evaluate":
             command.add_argument("--provision", action="store_true")
@@ -99,7 +111,9 @@ def validate_path(value: object, field: str) -> str:
     return value
 
 
-def load_project_config(path: str, required: bool) -> dict[str, str]:
+def load_project_config(
+    path: str, required: bool, disabled_fields: frozenset[str] = frozenset()
+) -> dict[str, str]:
     config = Path(validate_path(path, "project_config"))
     if not config.exists() and not required:
         return {}
@@ -120,15 +134,211 @@ def load_project_config(path: str, required: bool) -> dict[str, str]:
             "project configuration must contain only known paths",
             {"path": path},
         )
-    return {field: validate_path(value, field) for field, value in paths.items()}
+    return {
+        field: validate_path(value, field)
+        for field, value in paths.items()
+        if field not in disabled_fields
+    }
+
+
+def plugin_error(reason: str) -> CliError:
+    return CliError(
+        "plugins_not_ready",
+        "filesystem",
+        "plugin directory is not ready",
+        {"field": "plugins", "ready": False, "reason": reason},
+    )
+
+
+def validate_plugin_directory(
+    metadata: os.stat_result, trusted_owners: set[int], *, root: bool = False
+) -> None:
+    mode = stat.S_IMODE(metadata.st_mode)
+    if (
+        not stat.S_ISDIR(metadata.st_mode)
+        or metadata.st_uid not in trusted_owners
+        or mode & 0o7022
+        or metadata.st_nlink == 0
+        or (root and mode & 0o022)
+    ):
+        raise plugin_error("unsafe_directory")
+
+
+def open_plugin_root(path: Path) -> tuple[int, set[int]]:
+    if len(path.parts) > MAX_PLUGIN_PATH_COMPONENTS:
+        raise plugin_error("path_limit")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW
+    descriptor = os.open(path.anchor, flags)
+    try:
+        root = os.fstat(descriptor)
+        if (
+            not stat.S_ISDIR(root.st_mode)
+            or stat.S_IMODE(root.st_mode) & 0o022
+            or root.st_nlink == 0
+        ):
+            raise plugin_error("unsafe_directory")
+        trusted_owners = {root.st_uid, os.getuid()}
+        for index, component in enumerate(path.parts[1:], start=1):
+            try:
+                child = os.open(component, flags, dir_fd=descriptor)
+            except FileNotFoundError:
+                raise plugin_error("missing") from None
+            except OSError:
+                raise plugin_error("unsafe_path") from None
+            os.close(descriptor)
+            descriptor = child
+            metadata = os.fstat(descriptor)
+            mode = stat.S_IMODE(metadata.st_mode)
+            trusted_sticky_parent = (
+                index < len(path.parts) - 1
+                and metadata.st_uid == root.st_uid
+                and bool(mode & stat.S_ISVTX)
+            )
+            if trusted_sticky_parent:
+                if not stat.S_ISDIR(metadata.st_mode) or metadata.st_nlink == 0:
+                    raise plugin_error("unsafe_directory")
+            else:
+                validate_plugin_directory(
+                    metadata,
+                    trusted_owners,
+                    root=index == len(path.parts) - 1,
+                )
+        return descriptor, trusted_owners
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def bounded_plugin_entries(descriptor: int) -> list[str]:
+    names = []
+    try:
+        with os.scandir(descriptor) as entries:
+            for entry in entries:
+                names.append(entry.name)
+                if len(names) > MAX_PLUGIN_TREE_ENTRIES:
+                    raise plugin_error("tree_limit")
+    except OSError:
+        raise plugin_error("unsafe_tree") from None
+    if not names:
+        raise plugin_error("unsafe_tree")
+    return names
+
+
+def plugin_binary_pattern(plugin_name: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"packer-plugin-{re.escape(plugin_name)}_v[0-9][A-Za-z0-9.+-]*"
+        r"_x[0-9]+\.[0-9]+_[a-z0-9]+_[A-Za-z0-9_]+(?:\.exe)?"
+    )
+
+
+def validate_plugin_leaf(
+    descriptor: int,
+    plugin_name: str,
+    counter: list[int],
+    trusted_owners: set[int],
+) -> None:
+    binaries = set()
+    checksums = set()
+    pattern = plugin_binary_pattern(plugin_name)
+    for name in bounded_plugin_entries(descriptor):
+        counter[0] += 1
+        if counter[0] > MAX_PLUGIN_TREE_ENTRIES:
+            raise plugin_error("tree_limit")
+        checksum = name.endswith("_SHA256SUM")
+        binary_name = name.removesuffix("_SHA256SUM")
+        if pattern.fullmatch(binary_name) is None:
+            raise plugin_error("unsafe_tree")
+        try:
+            child = os.open(
+                name,
+                os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK,
+                dir_fd=descriptor,
+            )
+        except OSError:
+            raise plugin_error("unsafe_tree") from None
+        try:
+            metadata = os.fstat(child)
+        finally:
+            os.close(child)
+        expected_mode = 0o644 if checksum else 0o755
+        expected_size = (
+            metadata.st_size == 64
+            if checksum
+            else (0 < metadata.st_size <= MAX_PLUGIN_BINARY_BYTES)
+        )
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid not in trusted_owners
+            or metadata.st_nlink != 1
+            or stat.S_IMODE(metadata.st_mode) != expected_mode
+            or not expected_size
+        ):
+            raise plugin_error("unsafe_tree")
+        if checksum:
+            checksums.add(binary_name)
+        else:
+            binaries.add(binary_name)
+    if not binaries or binaries != checksums:
+        raise plugin_error("unsafe_tree")
+
+
+def validate_plugin_tree(path: str) -> None:
+    plugin_path = Path(validate_path(path, "plugins"))
+    descriptor, trusted_owners = open_plugin_root(plugin_path)
+    counter = [0]
+
+    def walk(directory: int, depth: int, plugin_name: str | None = None) -> None:
+        if depth == 3:
+            if plugin_name is None:
+                raise plugin_error("unsafe_tree")
+            validate_plugin_leaf(directory, plugin_name, counter, trusted_owners)
+            return
+        name_pattern = PLUGIN_HOST_NAME if depth == 0 else PLUGIN_DIRECTORY_NAME
+        for name in bounded_plugin_entries(directory):
+            counter[0] += 1
+            if (
+                counter[0] > MAX_PLUGIN_TREE_ENTRIES
+                or name_pattern.fullmatch(name) is None
+            ):
+                raise plugin_error(
+                    "tree_limit"
+                    if counter[0] > MAX_PLUGIN_TREE_ENTRIES
+                    else "unsafe_tree"
+                )
+            try:
+                child = os.open(
+                    name,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC | os.O_NOFOLLOW,
+                    dir_fd=directory,
+                )
+            except OSError:
+                raise plugin_error("unsafe_tree") from None
+            try:
+                validate_plugin_directory(os.fstat(child), trusted_owners)
+                walk(child, depth + 1, name if depth == 2 else None)
+            finally:
+                os.close(child)
+
+    try:
+        walk(descriptor, 0)
+    finally:
+        os.close(descriptor)
 
 
 def resolve(args: argparse.Namespace) -> dict[str, object]:
     supplied_config = args.project_config or os.environ.get(PROJECT_CONFIG_ENV)
     config_path = supplied_config or DEFAULT_PROJECT_CONFIG
-    project = load_project_config(config_path, required=supplied_config is not None)
+    disabled_fields = frozenset({"logs"}) if args.no_logs else frozenset()
+    project = load_project_config(
+        config_path,
+        required=supplied_config is not None,
+        disabled_fields=disabled_fields,
+    )
     paths = {}
     for field, default in DEFAULTS.items():
+        if field in disabled_fields:
+            paths[field] = {"value": None, "source": "disabled"}
+            continue
         candidates = (
             (getattr(args, field), "explicit"),
             (os.environ.get(ENVIRONMENT[field]), "environment"),
@@ -139,23 +349,41 @@ def resolve(args: argparse.Namespace) -> dict[str, object]:
             (value, source) for value, source in candidates if value is not None
         )
         paths[field] = {"value": validate_path(value, field), "source": source}
-    values = {field: item["value"] for field, item in paths.items()}
+    values = {
+        field: item["value"]
+        for field, item in paths.items()
+        if item["value"] is not None
+    }
     environment = {ENVIRONMENT[field]: value for field, value in values.items()}
-    environment["PACKER_LOG"] = "1"
+    plugins = {"value": None, "source": "disabled", "ready": True}
+    if args.plugins is not None:
+        validate_plugin_tree(args.plugins)
+        plugins = {"value": args.plugins, "source": "explicit", "ready": True}
+        environment["PACKER_PLUGIN_PATH"] = args.plugins
+    if not args.no_logs:
+        environment["PACKER_LOG"] = "1"
     environment["PKR_VAR_packer_artifacts_dir"] = values["artifacts"]
     environment["PKR_VAR_packer_manifests_dir"] = values["manifests"]
-    return {"paths": paths, "environment": environment, "project_config": config_path}
-
-
-def state_directories(values: dict[str, str]) -> dict[str, Path]:
     return {
+        "paths": paths,
+        "environment": environment,
+        "logging": {"enabled": not args.no_logs},
+        "plugins": plugins,
+        "project_config": config_path,
+    }
+
+
+def state_directories(values: dict[str, str], logging_enabled: bool) -> dict[str, Path]:
+    directories = {
         "artifacts": Path(values["artifacts"]),
         "manifests": Path(values["manifests"]),
-        "logs": Path(values["logs"]).parent,
         "cache": Path(values["cache"]),
         "runtime": Path(values["runtime"]),
         "configuration": Path(values["configuration"]),
     }
+    if logging_enabled:
+        directories["logs"] = Path(values["logs"]).parent
+    return directories
 
 
 def provision(directories: dict[str, Path]) -> None:
@@ -175,7 +403,9 @@ def provision(directories: dict[str, Path]) -> None:
             ) from error
 
 
-def check_ready(directories: dict[str, Path], log_path: Path) -> dict[str, object]:
+def check_ready(
+    directories: dict[str, Path], log_path: Path | None
+) -> dict[str, object]:
     checks = {}
     failures = []
     for role, directory in directories.items():
@@ -189,7 +419,7 @@ def check_ready(directories: dict[str, Path], log_path: Path) -> dict[str, objec
             checks[role] = {"ready": False, "reason": error.__class__.__name__}
         else:
             checks[role] = {"ready": True}
-    if log_path.exists():
+    if log_path is not None and log_path.exists():
         try:
             if not log_path.is_file():
                 raise OSError
@@ -213,15 +443,21 @@ def execute(argv: list[str]) -> tuple[int, dict[str, object]]:
         args = parser().parse_args(argv)
         result = resolve(args)
         if args.command == "evaluate":
-            values = {field: item["value"] for field, item in result["paths"].items()}
-            directories = state_directories(values)
+            values = {
+                field: item["value"]
+                for field, item in result["paths"].items()
+                if item["value"] is not None
+            }
+            logging_enabled = result["logging"]["enabled"]
+            directories = state_directories(values, logging_enabled)
             if args.provision:
                 provision(directories)
-            result["readiness"] = check_ready(directories, Path(values["logs"]))
+            log_path = Path(values["logs"]) if logging_enabled else None
+            result["readiness"] = check_ready(directories, log_path)
         return 0, {"ok": True, "command": args.command, "result": result}
     except CliError as error:
         return 2, error_payload(error)
-    except Exception:
+    except Exception:  # noqa: BLE001 - preserve the machine-safe process contract.
         error = CliError("internal_error", "runtime", "unexpected runtime error")
         return 1, error_payload(error)
 

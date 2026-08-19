@@ -59,6 +59,10 @@ variable "hcp_packer_channel" {
 
 variable "vm_name" {
   type = string
+  validation {
+    condition     = can(regex("^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$", var.vm_name))
+    error_message = "vm_name must be a valid single-label hostname of at most 63 characters."
+  }
 }
 
 variable "vm_cpus" {

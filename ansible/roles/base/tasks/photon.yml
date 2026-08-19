@@ -43,6 +43,11 @@
   ansible.builtin.command: tdnf -y install {{ base_additional_packages[ansible_facts['os_family']] | join(' ') }}
   changed_when: false
 
+- name: Ensure installer-provided open-vm-tools remains installed.
+  ansible.builtin.package:
+    name: open-vm-tools
+    state: present
+
 - name: Installing cloud-init.
   ansible.builtin.command: tdnf -y install cloud-init
   when: enable_cloudinit == 'true'

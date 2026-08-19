@@ -138,12 +138,6 @@ variable "vm_guest_os_type" {
   description = "The guest operating system type, also know as guestid."
 }
 
-variable "vm_guest_os_cloudinit" {
-  type        = bool
-  description = "Enable cloud-init for the guest operating system."
-  default     = false
-}
-
 variable "vm_firmware" {
   type        = string
   description = "The virtual machine firmware."
@@ -465,4 +459,12 @@ variable "additional_packages" {
   type        = list(string)
   description = "Additional packages to install."
   default     = []
+
+  validation {
+    condition = length(var.additional_packages) <= 128 && alltrue([
+      for package in var.additional_packages :
+      length(package) <= 128 && can(regex("^[A-Za-z0-9][A-Za-z0-9._+-]*$", package))
+    ])
+    error_message = "Additional packages must contain at most 128 exact package names using only letters, digits, dot, underscore, plus, and hyphen."
+  }
 }

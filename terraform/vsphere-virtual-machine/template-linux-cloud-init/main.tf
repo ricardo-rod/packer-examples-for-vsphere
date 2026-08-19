@@ -62,7 +62,23 @@ resource "vsphere_virtual_machine" "vm" {
     ]
   }
   extra_config = {
-    "guestinfo.metadata"          = base64encode(file("${path.module}/metadata.yml"))
+    "guestinfo.metadata" = base64encode(yamlencode({
+      "instance-id"    = var.vm_name
+      "local-hostname" = var.vm_name
+      network = {
+        version = 2
+        ethernets = {
+          ens192 = {
+            dhcp4     = false
+            addresses = ["172.16.100.192/24"]
+            gateway4  = "172.16.100.1"
+            nameservers = {
+              addresses = ["172.16.11.4", "172.16.11.5"]
+            }
+          }
+        }
+      }
+    }))
     "guestinfo.metadata.encoding" = "base64"
     "guestinfo.userdata"          = base64encode(file("${path.module}/userdata.yml"))
     "guestinfo.userdata.encoding" = "base64"

@@ -41,8 +41,6 @@ command -v getent >/dev/null 2>&1
 command -v gpasswd >/dev/null 2>&1
 command -v sleep >/dev/null 2>&1
 command -v usermod >/dev/null 2>&1
-test -f /etc/cloud/cloud.cfg.d/90_dpkg.cfg
-grep -Eq '^datasource_list:.*VMware' /etc/cloud/cloud.cfg.d/90_dpkg.cfg
 
 has_systemctl=0
 has_shutdown=0
@@ -86,8 +84,22 @@ for account in {{ build_username | quote }} {{ ansible_username | quote }}; do
 done
 
 cloud-init clean --logs --machine-id
-rm -rf /var/lib/cloud/data/* /var/lib/cloud/instance /var/lib/cloud/instances/*
-rm -rf /tmp/* /var/tmp/*
+rm -rf /var/lib/cloud/data /var/lib/cloud/instance /var/lib/cloud/instances /var/lib/cloud/seed
+rm -f /var/log/cloud-init.log /var/log/cloud-init-output.log
+: > /etc/machine-id
+rm -f /var/lib/dbus/machine-id
+ln -s /etc/machine-id /var/lib/dbus/machine-id
+find /tmp /var/tmp -xdev -depth -mindepth 1 -delete
+
+test ! -e /var/lib/cloud/data && test ! -L /var/lib/cloud/data
+test ! -e /var/lib/cloud/instance && test ! -L /var/lib/cloud/instance
+test ! -e /var/lib/cloud/instances && test ! -L /var/lib/cloud/instances
+test ! -e /var/lib/cloud/seed && test ! -L /var/lib/cloud/seed
+test ! -e /var/log/cloud-init.log && test ! -L /var/log/cloud-init.log
+test ! -e /var/log/cloud-init-output.log && test ! -L /var/log/cloud-init-output.log
+test ! -s /etc/machine-id
+test -L /var/lib/dbus/machine-id
+test "$(readlink /var/lib/dbus/machine-id)" = /etc/machine-id
 
 write_attestation sealed
 sealing_complete=1

@@ -29,7 +29,7 @@ This project supports the following guest operating systems:
 |                              | 4         |
 | Debian                       | 13        |
 |                              | 12        |
-|                              | 11        |
+|                              | 11 (build blocked) |
 | Ubuntu Server                | 24.04 LTS |
 |                              | 22.04 LTS |
 | Red Hat Enterprise Linux     | 10        |
@@ -57,6 +57,11 @@ This project supports the following guest operating systems:
 |                          | 2022    | Standard and Datacenter     | Core and Desktop |
 |                          | 2019    | Standard and Datacenter     | Core and Desktop |
 | Microsoft Windows        | 11      | Professional and Enterprise | -                |
+
+Linux golden templates require cloud-init 21.3 or newer with DataSourceVMware and
+open-vm-tools. Debian 11 remains listed for source history, but its build fails closed because the
+configured signed repositories do not provide the required cloud-init version. Supply a maintained,
+signed package source with cloud-init 21.3 or newer before attempting to enable that build.
 
 ## Documentation
 

@@ -4,10 +4,6 @@
 
 /*
     DESCRIPTION:
-    Red Hat Subscription Manager activation credentials used for Red Hat Enterprise Linux builds.
-    - Variables are passed to and used by configuration scripts.
+    Red Hat Subscription Manager values are injected from Infisical path /packer/rhel.
+    - Keep this generated compatibility file free of RHSM values.
 */
-
-// Red Hat Subscription Manager Credentials
-rhsm_organization   = "xxxxxxx"
-rhsm_activation_key = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"

@@ -1,0 +1,58 @@
+---
+- name: Read the installed cloud-init version
+  ansible.builtin.command: cloud-init --version
+  register: cloud_init_ready_version_command
+  changed_when: false
+  check_mode: false
+
+- name: Extract the installed cloud-init version
+  ansible.builtin.set_fact:
+    cloud_init_ready_version: "{{ cloud_init_ready_version_command.stdout | regex_search('[0-9]+\\.[0-9]+(?:\\.[0-9]+)?') | default('', true) }}"
+
+- name: Require cloud-init 21.3 or newer
+  ansible.builtin.assert:
+    that:
+      - cloud_init_ready_version | length > 0
+      - cloud_init_ready_version is version('21.3', '>=')
+    fail_msg: >-
+      Linux image sealing requires a parseable cloud-init version >= 21.3 with DataSourceVMware.
+
+- name: Locate VMware Tools commands
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_facts['python']['executable'] }}"
+      - -c
+      - import shutil, sys; sys.exit(shutil.which(sys.argv[1]) is None)
+      - "{{ item }}"
+  loop:
+    - vmtoolsd
+    - vmware-rpctool
+  changed_when: false
+  check_mode: false
+
+- name: Verify DataSourceVMware is importable
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_facts['python']['executable'] }}"
+      - -c
+      - from cloudinit.sources import DataSourceVMware
+  changed_when: false
+  check_mode: false
+
+- name: Read service states
+  ansible.builtin.service_facts:
+
+- name: Require an active VMware Tools service
+  ansible.builtin.assert:
+    that:
+      - >-
+        ansible_facts.services.get('open-vm-tools.service', {}).get('state') == 'running' or
+        ansible_facts.services.get('vmtoolsd.service', {}).get('state') == 'running'
+    fail_msg: VMware Tools must have a known service unit in the running state.
+
+- name: Validate the merged VMware cloud-init configuration
+  ansible.builtin.script:
+    cmd: verify-vmware-cloud-init.py
+    executable: "{{ ansible_facts['python']['executable'] }}"
+  changed_when: false
+  check_mode: false

@@ -145,7 +145,7 @@ variable "vm_guest_os_cloudinit" {
 
   validation {
     condition     = var.vm_guest_os_cloudinit
-    error_message = "cloud-init must be enabled for the RHEL 10 candidate lifecycle."
+    error_message = "Cloud-init must be enabled for the RHEL 10 candidate lifecycle."
   }
 }
 

@@ -47,7 +47,7 @@ A failed cloud-init run must leave a usable recovery path. A successful deployme
   - Checks: Packer/Terraform formatting, rendered cloud-config structure, focused static tests.
   - Forecast: 120–180 authored lines.
 
-- [ ] **RBL-2 — Prove access and revoke bootstrap accounts**
+- [x] **RBL-2 — Prove access and revoke bootstrap accounts**
   - Route: delegated writer; multi-file write trigger.
   - Add one small external validation entry point using SSH/Ansible.
   - Require successful terminal cloud-init state, expected user, host fingerprint recording, `sudo -n`, and VMware Tools.
@@ -82,7 +82,8 @@ A failed cloud-init run must leave a usable recovery path. A successful deployme
 - Bounded correction applied: Terraform `jsonencode` cloud-config, reserved-account/key validation, Kickstart cloud-init installation, Packer `uuidv4()` naming, and eight executable offline Python/Terraform-console tests.
 - Parent spot check: 8 tests PASS; HCL2 `uuidv4()` evaluation PASS; diff check PASS.
 - Independent re-verification raised complex SSH wire-format validation as additional scope. The user explicitly chose to trust the supplied `id_ansible.pub`; that parser and its tests were removed. The redundant Bats wrapper and generated caches were also removed with explicit authorization.
-- Final focused checks: Packer format PASS; Terraform format PASS; 6 Python/Terraform behavioral tests PASS; diff check PASS.
+- Final RBL-1 checks: Packer format PASS; Terraform format PASS; 6 Python/Terraform behavioral tests PASS; diff check PASS. Commit `e00e66b` passed and closed native high-risk review.
+- RBL-2 checks: Ansible syntax PASS; combined lifecycle suite 11 tests PASS; diff check PASS. Runtime proof remains pending on a disposable clone.
 - Runtime harness: N/A for RBL-1 because builds and Terraform provider operations remain prohibited.
 
 ## Progress
@@ -92,8 +93,9 @@ A failed cloud-init run must leave a usable recovery path. A successful deployme
 - Baseline exploration completed.
 - Corrected RBL-1 implementation is present at 206 additions and 18 deletions across existing RHEL 10/Terraform files and focused lifecycle tests.
 - RBL-1 completed: RHEL 10 installs and requires cloud-init, candidate names include UUID identity, Terraform safely renders the trusted definitive user/key, reserved bootstrap usernames are blocked, and bootstrap accounts remain untouched.
+- RBL-2 completed in source: one Ansible playbook proves cloud-init terminal success, definitive identity, sudo, VMware Tools, and host fingerprints before revoking bootstrap accounts and checking postconditions. Live execution remains pending.
 - An accidental read-only status command targeted the dirty sibling; separate diagnosis confirmed no mutation. Future Git commands use explicit `git -C` worktree targeting.
 
 ## Next Step
 
-Implement RBL-2 as a minimal external access proof and success-only Ansible revocation path, then request exact authorization for a real RHEL 10 build and disposable-clone test.
+Implement RBL-3 minimal local result/documentation, then obtain exact authorization for a real RHEL 10 build and disposable-clone execution of RBL-2.

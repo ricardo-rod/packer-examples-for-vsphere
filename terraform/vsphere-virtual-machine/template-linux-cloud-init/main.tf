@@ -64,7 +64,10 @@ resource "vsphere_virtual_machine" "vm" {
   extra_config = {
     "guestinfo.metadata"          = base64encode(file("${path.module}/metadata.yml"))
     "guestinfo.metadata.encoding" = "base64"
-    "guestinfo.userdata"          = base64encode(file("${path.module}/userdata.yml"))
+    "guestinfo.userdata" = base64encode(templatefile("${path.module}/userdata.yml", {
+      definitive_username       = var.definitive_username
+      definitive_ssh_public_key = trimspace(var.definitive_ssh_public_key)
+    }))
     "guestinfo.userdata.encoding" = "base64"
   }
 }

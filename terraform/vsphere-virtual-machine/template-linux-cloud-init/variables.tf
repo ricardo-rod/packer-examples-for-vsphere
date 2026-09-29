@@ -18,6 +18,25 @@ variable "vsphere_password" {
   sensitive = true
 }
 
+variable "definitive_username" {
+  type        = string
+  description = "Username created by cloud-init for definitive key-based access."
+
+  validation {
+    condition = (
+      can(regex("^[a-z_][a-z0-9_-]*[$]?$", var.definitive_username)) &&
+      !contains(["root", "packer", "ansible"], var.definitive_username)
+    )
+    error_message = "The definitive username must be a valid, non-bootstrap Linux username."
+  }
+}
+
+variable "definitive_ssh_public_key" {
+  type        = string
+  description = "Trusted SSH public key authorized for the definitive user."
+  sensitive   = true
+}
+
 variable "vsphere_insecure" {
   type    = bool
   default = false

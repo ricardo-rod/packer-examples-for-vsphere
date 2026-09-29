@@ -140,8 +140,13 @@ variable "vm_guest_os_type" {
 
 variable "vm_guest_os_cloudinit" {
   type        = bool
-  description = "Enable cloud-init for the guest operating system."
-  default     = false
+  description = "Require cloud-init for the RHEL 10 candidate lifecycle."
+  default     = true
+
+  validation {
+    condition     = var.vm_guest_os_cloudinit
+    error_message = "cloud-init must be enabled for the RHEL 10 candidate lifecycle."
+  }
 }
 
 variable "vm_firmware" {

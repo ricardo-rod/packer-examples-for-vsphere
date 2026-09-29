@@ -12,8 +12,13 @@
 vm_guest_os_name    = "rhel"
 vm_guest_os_version = "10.1"
 
-// Virtual Machine Guest Operating System Setting
-vm_guest_os_type = "rhel9_64Guest"
+// Virtual Machine Guest Operating System Settings
+vm_guest_os_type      = "rhel9_64Guest"
+vm_guest_os_cloudinit = true
+
+// Candidate Output Settings
+common_template_conversion     = true
+common_content_library_enabled = false
 
 // Virtual Machine Hardware Settings
 vm_firmware = "efi-secure"

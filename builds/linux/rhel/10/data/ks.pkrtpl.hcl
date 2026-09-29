@@ -63,6 +63,7 @@ skipx
 ### Packages selection.
 %packages --ignoremissing --excludedocs
 @core
+cloud-init
 -iwl*firmware
 %end
 

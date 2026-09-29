@@ -9,6 +9,11 @@ vsphere_username = "svc-terraform-vsphere@example.com"
 vsphere_password = "************"
 vsphere_insecure = false
 
+# Definitive Access
+# Replace this example with the public key used to validate the deployed VM.
+definitive_username       = "platform-admin"
+definitive_ssh_public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyReplaceWithYourPublicKey platform-admin@example.com"
+
 # vSphere Settings
 
 vsphere_datacenter = "sfo-w01-dc01"

@@ -69,7 +69,7 @@ class RBL1ContractTests(unittest.TestCase):
         build = PACKER_BUILD.read_text()
         example = PACKER_EXAMPLE.read_text()
         self.assertIn("candidate_id      = uuidv4()", build)
-        self.assertIn("-candidate-${local.candidate_id}-", build)
+        self.assertIn("-candidate-${local.candidate_id}", build)
         self.assertIn("common_template_conversion     = true", example)
         self.assertIn("common_content_library_enabled = false", example)
 

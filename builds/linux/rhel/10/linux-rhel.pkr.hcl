@@ -22,17 +22,8 @@ packer {
       source  = "github.com/hashicorp/ansible"
       version = ">= 1.1.4"
     }
-    git = {
-      source  = "github.com/ethanmdavidson/git"
-      version = ">= 0.6.5"
-    }
   }
 }
-
-//  BLOCK: data
-//  Defines the data sources.
-
-data "git-repository" "cwd" {}
 
 //  BLOCK: locals
 //  Defines the local variables.
@@ -40,8 +31,8 @@ data "git-repository" "cwd" {}
 locals {
   build_by          = "Built by: HashiCorp Packer ${packer.version}"
   build_date        = formatdate("YYYY-MM-DD hh:mm ZZZ", timestamp())
-  build_version     = data.git-repository.cwd.head
   candidate_id      = uuidv4()
+  build_version     = local.candidate_id
   build_description = "Candidate: ${local.vm_name}\nVersion: ${local.build_version}\nBuilt on: ${local.build_date}\n${local.build_by}"
   iso_paths = {
     content_library = "${var.common_iso_content_library}/${var.iso_content_library_item}/${var.iso_file}",
@@ -93,7 +84,7 @@ locals {
     ) : (
     var.common_data_source == "disk" ? "inst.ks=cdrom:/ks.cfg" : ""
   )
-  vm_name            = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-candidate-${local.candidate_id}-${substr(local.build_version, 0, 8)}"
+  vm_name            = "${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}-candidate-${local.candidate_id}"
   bucket_name        = replace("${var.vm_guest_os_family}-${var.vm_guest_os_name}-${var.vm_guest_os_version}", ".", "")
   bucket_description = "${var.vm_guest_os_family} ${var.vm_guest_os_name} ${var.vm_guest_os_version}"
 }

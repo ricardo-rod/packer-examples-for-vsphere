@@ -12,6 +12,7 @@ PACKER_VARIABLES = REPO_ROOT / "builds/linux/rhel/10/variables.pkr.hcl"
 PACKER_EXAMPLE = REPO_ROOT / "builds/linux/rhel/10/linux-rhel.pkrvars.hcl.example"
 KICKSTART = REPO_ROOT / "builds/linux/rhel/10/data/ks.pkrtpl.hcl"
 TERRAFORM_MAIN = REPO_ROOT / "terraform/vsphere-virtual-machine/template-linux-cloud-init/main.tf"
+TERRAFORM_METADATA = REPO_ROOT / "terraform/vsphere-virtual-machine/template-linux-cloud-init/metadata.yml"
 TERRAFORM_VARIABLES = REPO_ROOT / "terraform/vsphere-virtual-machine/template-linux-cloud-init/variables.tf"
 USERDATA = REPO_ROOT / "terraform/vsphere-virtual-machine/template-linux-cloud-init/userdata.yml"
 TRUSTED_PUBLIC_KEY = (
@@ -46,6 +47,18 @@ def render_userdata(username, public_key):
     return base64.b64decode(json.loads(result.stdout)).decode()
 
 
+def render_metadata(**values):
+    expression = (
+        f"jsonencode(yamldecode(templatefile({json.dumps(str(TERRAFORM_METADATA))}, "
+        f"{json.dumps(values)})))"
+    )
+    with tempfile.TemporaryDirectory() as fixture:
+        result = terraform_console(expression, fixture)
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(json.loads(result.stdout))
+
+
 def evaluate_validation(variable_name, value):
     source = TERRAFORM_VARIABLES.read_text()
     block_start = source.index(f'variable "{variable_name}"')
@@ -73,12 +86,27 @@ class RBL1ContractTests(unittest.TestCase):
         self.assertIn("common_template_conversion     = true", example)
         self.assertIn("common_content_library_enabled = false", example)
 
-    def test_kickstart_requires_and_installs_cloud_init(self):
+    def test_cloud_init_runtime_profile_is_not_installed_by_kickstart(self):
         variables = PACKER_VARIABLES.read_text()
         packages = KICKSTART.read_text().split("%packages", 1)[1].split("%end", 1)[0]
         self.assertIn("condition     = var.vm_guest_os_cloudinit", variables)
         self.assertIn("vm_guest_os_cloudinit = true", PACKER_EXAMPLE.read_text())
-        self.assertIn("\ncloud-init\n", packages)
+        self.assertNotIn("\ncloud-init\n", packages)
+
+    def test_build_key_bootstraps_the_ssh_communicator(self):
+        build = PACKER_BUILD.read_text()
+        variables = PACKER_VARIABLES.read_text()
+        kickstart = KICKSTART.read_text()
+        self.assertIn("build_key                = var.build_key", build)
+        self.assertIn('sshkey --username=${build_username} "${build_key}"', kickstart)
+        self.assertIn('variable "build_private_key_file"', variables)
+        self.assertIn('default     = "~/.ssh/id_ansible"', variables)
+        self.assertIn(
+            "ssh_private_key_file = pathexpand(var.build_private_key_file)", build
+        )
+        self.assertNotIn("ssh_password", build)
+        self.assertNotIn("PasswordAuthentication yes", kickstart)
+        self.assertNotIn("01-packer-bootstrap.conf", kickstart)
 
     def test_actual_template_renders_parseable_structured_cloud_config(self):
         rendered = render_userdata("release-admin", TRUSTED_PUBLIC_KEY)
@@ -108,6 +136,33 @@ class RBL1ContractTests(unittest.TestCase):
         self.assertEqual(username, user["name"])
         self.assertEqual(public_key, user["ssh_authorized_keys"][0])
 
+    def test_actual_metadata_renders_dual_stack_network_data(self):
+        metadata = render_metadata(
+            vm_name="rhel10-cloudinit-proof-04cf578b",
+            vm_network_device="ens33",
+            vm_ipv4_cidr="172.30.240.8/22",
+            vm_ipv4_gateway="172.30.240.1",
+            vm_ipv6_cidr="2801:184:f:c900::fea8/64",
+            vm_ipv6_gateway="fe80::1",
+        )
+
+        self.assertEqual("rhel10-cloudinit-proof-04cf578b", metadata["instance-id"])
+        self.assertEqual("rhel10-cloudinit-proof-04cf578b", metadata["local-hostname"])
+        network = metadata["network"]["ethernets"]["ens33"]
+        self.assertEqual(
+            ["172.30.240.8/22", "2801:184:f:c900::fea8/64"],
+            network["addresses"],
+        )
+        self.assertEqual(
+            [
+                {"to": "0.0.0.0/0", "via": "172.30.240.1"},
+                {"to": "::/0", "via": "fe80::1"},
+            ],
+            network["routes"],
+        )
+        self.assertNotIn("gateway4", network)
+        self.assertNotIn("gateway6", network)
+
     def test_actual_username_validation_rejects_reserved_accounts(self):
         self.assertTrue(evaluate_validation("definitive_username", "release-admin"))
         for username in ("root", "packer", "ansible"):
@@ -118,7 +173,7 @@ class RBL1ContractTests(unittest.TestCase):
         sources = TERRAFORM_MAIN.read_text() + USERDATA.read_text()
         self.assertNotRegex(sources, r"(?i)(userdel|deluser|runcmd|bootcmd)")
         build = PACKER_BUILD.read_text()
-        self.assertIn("ssh_username       = var.build_username", build)
+        self.assertIn("ssh_username         = var.build_username", build)
         self.assertIn('"--extra-vars", "ansible_username=${var.ansible_username}"', build)
 
 

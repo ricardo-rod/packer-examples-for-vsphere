@@ -62,7 +62,14 @@ resource "vsphere_virtual_machine" "vm" {
     ]
   }
   extra_config = {
-    "guestinfo.metadata"          = base64encode(file("${path.module}/metadata.yml"))
+    "guestinfo.metadata" = base64encode(templatefile("${path.module}/metadata.yml", {
+      vm_name           = var.vm_name
+      vm_network_device = var.vm_network_device
+      vm_ipv4_cidr      = var.vm_ipv4_cidr
+      vm_ipv4_gateway   = var.vm_ipv4_gateway
+      vm_ipv6_cidr      = var.vm_ipv6_cidr
+      vm_ipv6_gateway   = var.vm_ipv6_gateway
+    }))
     "guestinfo.metadata.encoding" = "base64"
     "guestinfo.userdata" = base64encode(templatefile("${path.module}/userdata.yml", {
       definitive_username       = var.definitive_username

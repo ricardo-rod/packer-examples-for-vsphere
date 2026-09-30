@@ -1,15 +1,17 @@
 ---
-instance-id: ubuntu-cloud-init
-local-hostname: ubuntu-cloud-init
+instance-id: ${jsonencode(vm_name)}
+local-hostname: ${jsonencode(vm_name)}
 network:
   version: 2
   ethernets:
-    ens192:
+    ${jsonencode(vm_network_device)}:
       dhcp4: false
+      dhcp6: false
       addresses:
-        - 172.16.100.192/24
-      gateway4: 172.16.100.1
-      nameservers:
-        addresses:
-          - 172.16.11.4
-          - 172.16.11.5
+        - ${jsonencode(vm_ipv4_cidr)}
+        - ${jsonencode(vm_ipv6_cidr)}
+      routes:
+        - to: "0.0.0.0/0"
+          via: ${jsonencode(vm_ipv4_gateway)}
+        - to: "::/0"
+          via: ${jsonencode(vm_ipv6_gateway)}

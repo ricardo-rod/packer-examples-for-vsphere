@@ -33,6 +33,7 @@ rootpw --lock
 ### The selected profile will restrict root login.
 ### Add a user that can login and escalate privileges.
 user --name=${build_username} --iscrypted --password=${build_password_encrypted} --groups=wheel
+sshkey --username=${build_username} "${build_key}"
 
 ### Configure firewall settings for the system.
 ### --enabled	reject incoming connections that are not in response to outbound requests
@@ -63,7 +64,6 @@ skipx
 ### Packages selection.
 %packages --ignoremissing --excludedocs
 @core
-cloud-init
 -iwl*firmware
 %end
 

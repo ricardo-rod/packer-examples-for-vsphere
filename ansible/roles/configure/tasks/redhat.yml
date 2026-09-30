@@ -55,10 +55,10 @@
   ansible.builtin.hostname:
     name: localhost
 
-# Task for disabling SELinux.
-- name: Disabling SELinux.
+# Task for enforcing SELinux.
+- name: Ensuring SELinux is enforcing.
   ansible.posix.selinux:
-    state: disabled
+    state: enforcing
     policy: targeted
 
 # Task for restarting the SSH daemon.

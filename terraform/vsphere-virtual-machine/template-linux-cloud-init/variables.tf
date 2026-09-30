@@ -89,3 +89,49 @@ variable "vm_firmware" {
 variable "vm_efi_secure_boot_enabled" {
   type = bool
 }
+
+variable "vm_network_device" {
+  type        = string
+  description = "Guest network interface configured by cloud-init."
+  default     = "ens192"
+}
+
+variable "vm_ipv4_cidr" {
+  type        = string
+  description = "Static IPv4 address in CIDR notation."
+
+  validation {
+    condition     = can(cidrnetmask(var.vm_ipv4_cidr))
+    error_message = "The IPv4 address must use valid CIDR notation."
+  }
+}
+
+variable "vm_ipv4_gateway" {
+  type        = string
+  description = "IPv4 default gateway."
+
+  validation {
+    condition     = can(cidrnetmask("${var.vm_ipv4_gateway}/32"))
+    error_message = "The IPv4 gateway must be a valid IPv4 address."
+  }
+}
+
+variable "vm_ipv6_cidr" {
+  type        = string
+  description = "Static IPv6 address in CIDR notation."
+
+  validation {
+    condition     = can(cidrhost(var.vm_ipv6_cidr, 0)) && strcontains(var.vm_ipv6_cidr, ":")
+    error_message = "The IPv6 address must use valid CIDR notation."
+  }
+}
+
+variable "vm_ipv6_gateway" {
+  type        = string
+  description = "IPv6 default gateway."
+
+  validation {
+    condition     = can(cidrhost("${var.vm_ipv6_gateway}/128", 0)) && strcontains(var.vm_ipv6_gateway, ":")
+    error_message = "The IPv6 gateway must be a valid IPv6 address."
+  }
+}

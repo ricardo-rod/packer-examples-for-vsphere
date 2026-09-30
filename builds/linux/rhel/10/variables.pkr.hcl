@@ -406,6 +406,12 @@ variable "build_key" {
   sensitive   = true
 }
 
+variable "build_private_key_file" {
+  type        = string
+  description = "The path to the private key file used by the SSH communicator."
+  default     = "~/.ssh/id_ansible"
+}
+
 variable "communicator_proxy_host" {
   type        = string
   description = "The proxy server to use for SSH connection. (Optional)"

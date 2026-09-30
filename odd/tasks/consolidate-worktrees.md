@@ -15,7 +15,13 @@ User authorized consolidation and asked not to rerun the test suites. No provide
   - `e3f1e91`: generic explicit golden promotion script/tests.
   - Named stashes: `backup: secure-template-sealing worktree before lifecycle consolidation` and `backup: clean lifecycle unrelated gitignore before consolidation`.
   - No suites rerun; previous verification retained. Native promotion review remains pending.
-- [ ] Switch main directory to `feat/clean-image-lifecycle`, restore its local Terraform files, and remove the additional worktree only after backup and structural readback.
+- [x] Switch main directory to `feat/clean-image-lifecycle`, restore its local Terraform files, and remove the additional worktree only after backup and structural readback.
+  - Main directory: `/home/ricardo/repositories/packer/packer-examples-for-vsphere`.
+  - One Git worktree remains; main tracked working tree is clean.
+  - Terraform local inputs, plan, state, backup state, provider lock/cache and Packer manifests were copied; local state files matched byte-for-byte before removal.
+  - Local `~/.local/state/packer/run-rhel10-build.sh` now targets the main directory; its previous version is in the private backup.
+  - Old ignored validation source and `.atl` artifacts were preserved outside the active tree in the same private backup.
+  - No provider operations, test suites, push, or develop merge.
 
 ## Checks
 Use Git status/worktree list and archive/file integrity checks only; no repeated test suites.

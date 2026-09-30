@@ -38,41 +38,37 @@ A failed cloud-init run must leave a usable recovery path. A successful deployme
 
 ## Tasks
 
-- [x] **RBL-1 — Prepare the RHEL 10 candidate and Terraform user-data**
-  - Route: delegated writer; multi-file write trigger.
-  - Make candidate naming unique without creating a generic lifecycle framework.
-  - Require cloud-init for the RHEL 10 pilot.
-  - Parameterize the existing Terraform template VM cloud-init example with definitive username and public key.
-  - Keep bootstrap accounts untouched.
-  - Checks: Packer/Terraform formatting, rendered cloud-config structure, focused static tests.
-  - Forecast: 120–180 authored lines.
+- [x] **RBL-1 — Prepare and build the RHEL 10 candidate**
+  - Candidate keeps `packer` and `ansible` recovery access.
+  - SELinux remains enforcing.
+  - Candidate naming uses UUID identity.
+  - Successful vSphere template: `linux-rhel-10.2-candidate-04cf578b-f4e1-4df6-bee1-bc760617f0d3`.
 
-- [ ] **RBL-2 — Prove access and revoke bootstrap accounts**
+- [ ] **RBL-2 — Clone with Terraform and prove definitive access**
   - Route: delegated writer; multi-file write trigger.
-  - Add one small external validation entry point using SSH/Ansible.
-  - Require successful terminal cloud-init state, expected user, host fingerprint recording, `sudo -n`, and VMware Tools.
-  - Invoke a separate Ansible revocation action only after every proof passes.
-  - Verify `packer` and `ansible` are absent after revocation.
-  - Failure at any earlier step must leave both accounts untouched.
-  - Checks: shell/Ansible syntax and focused failure-order tests.
-  - Forecast: 180–280 authored lines.
+  - Keep the existing simple Terraform cloud-init example; do not restore the former cleanup/evidence framework.
+  - Create user `terraform` with the trusted `id_ansible.pub` key.
+  - Attach the clone to `v900` with the user-approved static dual-stack addresses.
+  - Prove cloud-init success, `terraform` SSH access, non-interactive sudo, SELinux enforcing, and VMware Tools.
+  - Confirm `packer` and `ansible` still exist; do not revoke them in this task.
 
-- [ ] **RBL-3 — Record and document the minimal qualification result**
+- [ ] **RBL-3 — Promote the validated candidate to golden**
   - Route: delegated writer; multi-file write trigger.
-  - Record candidate identifier, validation VM identifier, host-key fingerprint, source revision, timestamp, outcome, and check booleans only.
-  - Document manual golden promotion and failure recovery.
-  - Checks: credential-leak assertions, JSON validation, documentation lint if available.
-  - Forecast: 60–100 authored lines.
+  - Add one small dry-run-first `govc` script that requires `--apply` for mutation.
+  - Promote an exact powered-off candidate template to the stable `-golden` template.
+  - Verify the new golden before cleanup.
+  - Retain the selected candidate as the sole rollback candidate and delete older sibling candidates only after successful promotion.
+  - Keep `packer` and `ansible` unchanged by explicit user decision.
 
 ## Acceptance Criteria
 
-1. When cloud-init is absent, running, degraded, or failed, bootstrap revocation is unreachable.
-2. When definitive SSH, identity, sudo, or VMware Tools proof fails, bootstrap revocation is unreachable.
-3. A successful proof revokes only `packer` and `ansible`; the definitive user remains usable.
-4. The candidate remains unchanged and retains bootstrap recovery access.
-5. Terraform/cloud-init contains no bootstrap-revocation command.
-6. Evidence is local, minimal, valid JSON, and contains no credential material.
-7. No govc or provider-side validation metadata is introduced.
+1. Terraform clones the exact successful candidate onto `v900`.
+2. Cloud-init creates `terraform` with the trusted public key.
+3. Fresh SSH as `terraform`, `sudo -n`, SELinux enforcing, and VMware Tools all pass.
+4. `packer` and `ansible` remain present after proof.
+5. The candidate template remains unchanged.
+6. No revocation, evidence framework, Custom Fields, or lock/WAL is introduced.
+7. Golden promotion is dry-run-first, exact-candidate bound, verifies cutover before cleanup, and retains one rollback candidate.
 
 ## Verification Evidence
 
@@ -88,12 +84,13 @@ A failed cloud-init run must leave a usable recovery path. A successful deployme
 ## Progress
 
 - Clean worktree created from `origin/develop` at `b65270f`.
-- Product decisions resolved: RHEL 10 pilot, VM Template candidate, shared bootstrap public key, minimal health contract, versioned golden plus stable alias, no govc automation.
-- Baseline exploration completed.
-- Corrected RBL-1 implementation is present at 206 additions and 18 deletions across existing RHEL 10/Terraform files and focused lifecycle tests.
-- RBL-1 completed: RHEL 10 installs and requires cloud-init, candidate names include UUID identity, Terraform safely renders the trusted definitive user/key, reserved bootstrap usernames are blocked, and bootstrap accounts remain untouched.
-- An accidental read-only status command targeted the dirty sibling; separate diagnosis confirmed no mutation. Future Git commands use explicit `git -C` worktree targeting.
+- RBL-1 candidate built successfully in vSphere in 10m54s.
+- Cloud-init was removed from the Kickstart package list by explicit user choice; the runtime profile remains enabled so Ansible installs/configures it.
+- The prior complex proof-and-revocation implementation was reverted.
+- Network selected for the disposable clone: `v900`.
+- User-approved static addressing: IPv4 `172.30.240.8/22` via `172.30.240.1`; IPv6 `2801:184:f:c900::fea8/64` via `2801:184:f:c900:fe80::1` (fall back to `fe80::1` only if required).
+- The previous shared cleanup module was inspected from preserved history; only its simple user/key rendering concept is retained because the current example is already smaller.
 
 ## Next Step
 
-Implement RBL-2 as a minimal external access proof and success-only Ansible revocation path, then request exact authorization for a real RHEL 10 build and disposable-clone test.
+Implement and test the small promotion script, inspect its dry-run against the exact successful candidate, then use the user's explicit authorization to replace the existing golden and prune older candidates while retaining the selected source candidate.

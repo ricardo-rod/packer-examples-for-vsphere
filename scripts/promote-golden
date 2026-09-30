@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# © Broadcom. All Rights Reserved.
+# The term “Broadcom” refers to Broadcom Inc. and/or its subsidiaries.
+# SPDX-License-Identifier: BSD-2-Clause
+
+set -euo pipefail
+
+usage() {
+    printf '%s\n' \
+        "Usage: ${0##*/} --candidate <prefix>-candidate-<UUID> --folder <inventory-folder> [--golden <name>] [--apply]" \
+        '' \
+        'Required:' \
+        '  --candidate <prefix>-candidate-<UUID>  Exact candidate name to promote' \
+        '  --folder <inventory-folder>            Inventory folder containing the templates' \
+        '' \
+        'Optional:' \
+        '  --golden <name>  Golden name (default: <prefix>-golden)' \
+        '  --apply          Perform promotion and cleanup mutations' \
+        '  -h, --help       Show this help' \
+        '' \
+        'The default is a dry-run: inventory is checked and a plan is printed, but no' \
+        'mutations are performed. Use --apply explicitly to perform promotion and cleanup.' \
+        'Execution is noninteractive and uses GOVC_* environment variables for vSphere' \
+        'configuration and authentication. Secret values are never printed.'
+}
+
+fail() {
+    printf 'Error: %s\n' "$*" >&2
+    exit 1
+}
+
+reject_glob() {
+    case "$2" in
+        *'*'*|*'?'*|*'['*) fail "$1 must not contain glob metacharacters" ;;
+    esac
+}
+
+candidate=''
+folder=''
+golden=''
+apply=false
+while (($#)); do
+    case "$1" in
+        --candidate|--folder|--golden)
+            (($# >= 2)) || fail "$1 requires a value"
+            case "$1" in
+                --candidate) candidate=$2 ;;
+                --folder) folder=$2 ;;
+                --golden) golden=$2 ;;
+            esac
+            shift 2
+            ;;
+        --apply) apply=true; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) usage >&2; fail "unknown argument: $1" ;;
+    esac
+done
+
+[[ -n "$candidate" && -n "$folder" ]] || { usage >&2; fail 'candidate and folder are required'; }
+reject_glob candidate "$candidate"
+reject_glob folder "$folder"
+[[ "$candidate" != */* ]] || fail 'candidate must be an exact basename'
+uuid='[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}'
+[[ "$candidate" =~ ^(.+)-candidate-($uuid)$ ]] || fail 'candidate name must match <prefix>-candidate-<UUID>'
+prefix=${BASH_REMATCH[1]}
+golden=${golden:-"${prefix}-golden"}
+reject_glob golden "$golden"
+[[ "$golden" != */* && -n "$golden" ]] || fail 'golden must be an exact basename'
+[[ "$golden" != "$candidate" && "$golden" != "$prefix"-candidate-* ]] || fail 'golden must not overlap the candidate namespace'
+
+find_refs() {
+    govc find -i "$folder" -type m -maxdepth 1 -name "$1"
+}
+
+loaded_refs=()
+load_refs() {
+    local output
+    loaded_refs=()
+    output=$(find_refs "$1") || return 1
+    [[ -z "$output" ]] || mapfile -t loaded_refs <<< "$output"
+}
+
+load_exact_refs() {
+    local requested=$1 ref actual
+    load_refs "$requested" || return 1
+    for ref in "${loaded_refs[@]}"; do
+        actual=$(govc object.collect -s "$ref" name) || return 1
+        [[ "$actual" == "$requested" ]] || return 1
+    done
+}
+
+require_refs() {
+    load_refs "$1" || fail "could not inventory '$1' in '$folder'"
+}
+
+require_exact_refs() {
+    load_exact_refs "$1" || fail "exact-name lookup failed for '$1' in '$folder'"
+}
+
+one_ref() {
+    local label=$1 name=$2
+    require_exact_refs "$name"
+    ((${#loaded_refs[@]} == 1)) || fail "expected exactly one $label named '$name' in '$folder'; found ${#loaded_refs[@]}"
+    printf '%s\n' "${loaded_refs[0]}"
+}
+
+is_eligible() {
+    local ref=$1 power template
+    power=$(govc object.collect -s "$ref" runtime.powerState) || return 1
+    template=$(govc object.collect -s "$ref" config.template) || return 1
+    [[ "$power" == poweredOff && "$template" == true ]]
+}
+
+require_eligible() {
+    is_eligible "$1" || fail "$2 must be a powered-off template"
+}
+
+candidate_ref=$(one_ref candidate "$candidate")
+require_eligible "$candidate_ref" "candidate '$candidate'"
+
+require_exact_refs "$golden"
+golden_refs=("${loaded_refs[@]}")
+((${#golden_refs[@]} <= 1)) || fail "expected at most one golden named '$golden' in '$folder'"
+if ((${#golden_refs[@]})); then
+    golden_ref=${golden_refs[0]}
+    require_eligible "$golden_ref" "golden '$golden'"
+else
+    golden_ref=''
+fi
+
+require_refs "${prefix}-candidate-*"
+sibling_refs=("${loaded_refs[@]}")
+competitor_refs=()
+competitor_names=()
+for ref in "${sibling_refs[@]}"; do
+    name=$(govc object.collect -s "$ref" name) || fail "could not inspect candidate sibling '$ref'"
+    [[ "$name" == "$prefix"-candidate-* ]] || continue
+    require_eligible "$ref" "candidate sibling '$name'"
+    if [[ "$ref" != "$candidate_ref" ]]; then
+        competitor_refs+=("$ref")
+        competitor_names+=("$name")
+    fi
+done
+
+suffix="$(date +%s)-$$-${RANDOM}"
+staging="${golden}.staging-${suffix}"
+backup="${golden}.backup-${suffix}"
+require_exact_refs "$staging"
+((${#loaded_refs[@]} == 0)) || fail "staging name collision: $staging"
+require_exact_refs "$backup"
+((${#loaded_refs[@]} == 0)) || fail "backup name collision: $backup"
+
+printf 'Plan: clone %s to %s in %s\n' "$candidate" "$staging" "$folder"
+printf 'Plan: verify staging is a powered-off template\n'
+[[ -z "$golden_ref" ]] || printf 'Plan: rename %s to %s\n' "$golden" "$backup"
+printf 'Plan: rename %s to %s and verify\n' "$staging" "$golden"
+for name in "${competitor_names[@]}"; do
+    printf 'Plan: delete older candidate %s\n' "$name"
+done
+printf 'Plan: verify %s is the sole candidate\n' "$candidate"
+[[ -z "$golden_ref" ]] || printf 'Plan: delete old golden backup %s last\n' "$backup"
+
+if [[ "$apply" == false ]]; then
+    printf 'Dry-run complete; no mutations performed.\n'
+    exit 0
+fi
+
+cleanup_staging() {
+    local current_name
+    current_name=$(govc object.collect -s "$staging_ref" name) || {
+        printf 'Warning: could not inspect staging during cleanup.\n' >&2
+        return 1
+    }
+    if [[ "$current_name" == "$golden" ]]; then
+        govc object.rename "$staging_ref" "$staging" || {
+            printf 'Warning: could not move invalid golden aside.\n' >&2
+            return 1
+        }
+    elif [[ "$current_name" != "$staging" ]]; then
+        printf 'Warning: refused to clean unexpectedly named staging object.\n' >&2
+        return 1
+    fi
+    govc vm.destroy "$staging_ref" || {
+        printf 'Warning: could not remove failed staging object.\n' >&2
+        return 1
+    }
+}
+
+rollback_cutover() {
+    local rollback_failed=false current_name=''
+    printf 'Cutover failed; attempting to restore old golden.\n' >&2
+    if ! current_name=$(govc object.collect -s "$staging_ref" name); then
+        printf 'Rollback warning: could not inspect promoted staging.\n' >&2
+        rollback_failed=true
+    elif [[ "$current_name" == "$golden" ]]; then
+        if ! govc object.rename "$staging_ref" "$staging"; then
+            printf 'Rollback warning: could not move invalid new golden aside.\n' >&2
+            rollback_failed=true
+        fi
+    elif [[ "$current_name" != "$staging" ]]; then
+        printf 'Rollback warning: promoted staging has an unexpected name.\n' >&2
+        rollback_failed=true
+    fi
+    if ! govc object.rename "$golden_ref" "$golden"; then
+        printf 'Rollback warning: could not restore old golden name.\n' >&2
+        rollback_failed=true
+    fi
+    [[ "$rollback_failed" == false ]] || {
+        printf 'Rollback failed; manual recovery is required.\n' >&2
+        return 1
+    }
+    printf 'Old golden restored.\n' >&2
+}
+
+if ! govc vm.clone -template -on=false -vm "$candidate_ref" -folder "$folder" "$staging"; then
+    if load_exact_refs "$staging" && ((${#loaded_refs[@]} == 1)); then
+        staging_ref=${loaded_refs[0]}
+        cleanup_staging || true
+    fi
+    fail 'staging clone failed'
+fi
+if ! load_exact_refs "$staging" || ((${#loaded_refs[@]} != 1)); then
+    fail 'could not resolve exactly one staging object after clone'
+fi
+staging_ref=${loaded_refs[0]}
+if ! is_eligible "$staging_ref"; then
+    cleanup_staging || true
+    fail "staging '$staging' must be a powered-off template"
+fi
+
+backed_up=false
+if [[ -n "$golden_ref" ]]; then
+    if ! govc object.rename "$golden_ref" "$backup"; then
+        cleanup_staging || true
+        fail 'could not back up existing golden'
+    fi
+    backed_up=true
+fi
+
+if ! govc object.rename "$staging_ref" "$golden"; then
+    if [[ "$backed_up" == true ]]; then
+        rollback_cutover || true
+    else
+        cleanup_staging || true
+    fi
+    fail 'golden cutover rename failed'
+fi
+if ! is_eligible "$staging_ref"; then
+    if [[ "$backed_up" == true ]]; then
+        rollback_cutover || true
+    else
+        cleanup_staging || true
+    fi
+    fail 'promoted golden is not a powered-off template'
+fi
+if ! load_exact_refs "$golden" || ((${#loaded_refs[@]} != 1)) || [[ "${loaded_refs[0]:-}" != "$staging_ref" ]]; then
+    if [[ "$backed_up" == true ]]; then
+        rollback_cutover || true
+    else
+        cleanup_staging || true
+    fi
+    fail 'promoted golden exact-name/MoRef verification failed'
+fi
+
+for ref in "${competitor_refs[@]}"; do
+    [[ "$ref" != "$candidate_ref" ]] || fail 'internal safety check refused to destroy selected candidate'
+    govc vm.destroy "$ref"
+done
+
+require_refs "${prefix}-candidate-*"
+((${#loaded_refs[@]} == 1)) && [[ "${loaded_refs[0]}" == "$candidate_ref" ]] || fail 'selected candidate is not the sole remaining candidate'
+
+if [[ -n "$golden_ref" ]]; then
+    govc vm.destroy "$golden_ref"
+fi
+printf 'Promotion complete: retained candidate %s; stable golden %s.\n' "$candidate" "$golden"
